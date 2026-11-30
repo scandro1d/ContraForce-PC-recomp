@@ -1,0 +1,4 @@
+# Which 8 KB PRG banks the game maps into each switchable window (from the bank pair table at
+# $F393). Jumps from fixed code into a window are recompiled for every candidate bank.
+8000: 0 4 8 10 12
+A000: 1 2 3 5 6 7 9 11 13

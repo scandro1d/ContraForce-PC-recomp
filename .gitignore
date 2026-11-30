@@ -1,0 +1,22 @@
+build/
+gen/
+*.nes
+rom_path.txt
+tools/__pycache__/
+# made by the build / the game
+/ContraForce.exe
+/SDL2.dll
+/contraforce.ini
+/contraforce.state
+/contraforce_log.txt
+/entries_found.txt
+/screenshots/
+# SDL2 parts the build does not use
+/third_party/SDL2/docs/
+/third_party/SDL2/cmake/
+/third_party/SDL2/lib/x86/
+/third_party/SDL2/lib/x64/SDL2.pdb
+/third_party/SDL2/lib/x64/SDL2test.lib
+/third_party/SDL2/BUGS.txt
+/third_party/SDL2/README.txt
+/third_party/SDL2/WhatsNew.txt

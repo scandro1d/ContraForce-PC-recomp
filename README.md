@@ -1,0 +1,76 @@
+# Contra Force Recomp (v1.0)
+
+An unofficial PC port of the NES game **Contra Force (USA)**, made by static recompilation: the
+game's 6502 code is translated to C (`tools/recomp.py`) and compiled into a native Windows program.
+The NES picture, sound and MMC3 cartridge hardware are reimplemented in `src/` (PPU, APU, mapper).
+
+**No game data is included.** You need your own dump of Contra Force (USA) (SHA-1
+`e8240b1304ed1924ba6c43375a7c92f9fd717085`). Everything the build produces (`gen/`, `build/`,
+`ContraForce.exe`) contains code derived from the ROM, so don't share it.
+
+## Quick start
+1. Install **Python 3** (https://www.python.org/downloads/) and **Build Tools for Visual Studio**
+   (https://visualstudio.microsoft.com/downloads/) with the *Desktop development with C++* workload.
+2. Put your `Contra Force (USA).nes` in this folder (or pick it when the builder asks).
+3. Run **builder.exe**. It checks the ROM, recompiles the game and puts **ContraForce.exe** in this
+   folder. Its settings (`contraforce.ini`), save states and screenshots are kept here too.
+4. Start ContraForce.exe. **F2** (or L3 + R3 on a gamepad) opens the settings menu.
+
+## Settings menu
+Press **F2** (or Esc) on the keyboard, or **L3 + R3** on a gamepad. The game pauses while it is open.
+Settings marked **[RESTART]** take effect after *Restart game* (in the menu) or the next launch.
+
+- **Display**: fullscreen (borderless or exclusive), exclusive resolution up to **3840x2160 (4K)**,
+  exclusive refresh rate **60 / 120 / 144 / 240 Hz**, render resolution up to 4K (supersampling),
+  VSync, frame pacing (locks the game to 60/120/180/240 Hz for even motion), what the extra
+  refreshes show on 120 Hz+ displays (repeat / black frame insertion / frame blending), aspect ratio,
+  integer scaling, blurred border, FPS counter
+- **Screen effects**: CRT aperture grille, slot mask, shadow mask (with curvature), scanlines, LCD
+  grid, composite video; scanline / mask / bloom / vignette / frame blending strength; upscaling filters
+- **Colour**: CRT-like colour profile, brightness, contrast, saturation, gamma
+- **Enhancements**
+  - **Widescreen 16:9**: *extended view* draws more of the level at the sides (only columns the
+    game has actually loaded are shown, so nothing wrong ever appears), or *stretch* / *zoom*
+  - **Remove sprite flicker**: no 8-sprites-per-line limit
+  - **Remove slowdown**: gives the game 2x / 3x / 4x CPU time while the picture waits in vblank.
+    In a measured stage 1 run, 142 of 900 frames lagged on original timing, 1 with 2x
+  - Turbo A / Turbo B buttons with adjustable speed
+- **Audio**: volume, sample rate [RESTART], latency [RESTART]
+- **Keyboard / Gamepad** for players 1 and 2, every button rebindable (two keys per button);
+  the first connected gamepad is player 1, the second player 2
+- **Hotkeys**: save / load state (F5 / F7), screenshot (F12), fast forward (F4, hold), rewind (F3, hold,
+  last 20 s). Each can be moved to F1, F3-F10 or F12 (a key already in use swaps over); F2 (menu) and F11
+  (fullscreen) are fixed
+- **Gamepad shortcuts** (Gamepad page): fast forward / rewind and save / load state each on the triggers or
+  the shoulder buttons of any pad (defaults: RT / LT fast forward / rewind, RB / LB save / load)
+- **Restart game** and **Quit game**, both with a confirmation
+
+Default keys (player 1): arrows, X = A (jump), Z = B (fire), S / A = turbo A / B, Enter = Start,
+Right Shift = Select. Gamepad: south = A, west = B, east / north = turbo.
+
+## Building by hand
+Needs Windows 10/11 x64, Visual Studio 2022+ Build Tools (*Desktop development with C++*; the optional
+*C++ Clang tools* component is used when installed, plain MSVC otherwise) and Python 3.8+.
+
+```
+build.bat "C:\path\to\Contra Force (USA).nes"
+```
+does what builder.exe does: recompiles the ROM to `gen\`, compiles in `build\`, and copies
+`ContraForce.exe` + `SDL2.dll` to this folder. While you play, any code the recompiler had not reached
+runs on the built-in interpreter and is logged to `entries_found.txt`; the next build folds those into
+`config\entries.txt` and recompiles them too. `tools\builder\make_builder.bat` rebuilds builder.exe;
+`tools\make_icons.py` (needs Pillow) rebuilds the icons from `res\*.png`.
+
+## Testing
+`ContraForce.exe --test --frames=N --press=Start@200+5,... --dump=F1,F2 [--ws=1] [--oc=N]
+[--render=1920x1080] [--menu=Down,Return,...] [--wav] --out=prefix` runs headless and writes
+screenshots, rendered shader images, menu images and a log (including lag-frame counts).
+
+## Layout
+- `tools/recomp.py`: 6502 recompiler + generated interpreter; `config/banks.txt`: which PRG banks
+  the game maps into each switchable window
+- `src/rt.c`: dispatcher, I/O bus, interrupts, overclock, save states
+- `src/ppu.c`, `src/apu.c`, `src/cart.c`: NES hardware; `src/widescreen.c`: 16:9 column tracking
+- `src/main.c`, `src/video.c`, `src/menu.c`, `src/config.c`, `src/input_map.c`: frontend
+- `tools/builder/`: builder.exe source
+- `third_party/SDL2`: SDL2 (zlib licence, see `third_party/SDL2/COPYING.txt`)
