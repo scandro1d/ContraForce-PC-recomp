@@ -30,9 +30,15 @@ void apu_reset(void) {
 }
 
 // ------------------------------------------------------------------ channel helpers
+// A negated change never mutes the channel: with shift 0, pulse 1's target is period - period - 1
+// = -1, which must not wrap to a huge value (games write $4001 = $08 exactly to keep low notes
+// from being muted, which silenced pulse 1 entirely).
 static uint16_t sweep_target(Pulse* p, int ch) {
-  uint16_t ch_ = p->period >> p->swShift;
-  if (p->swNeg) return (uint16_t)(p->period - ch_ - (ch == 0 ? 1 : 0));
+  int ch_ = p->period >> p->swShift;
+  if (p->swNeg) {
+    int t = p->period - ch_ - (ch == 0 ? 1 : 0);
+    return (uint16_t)(t < 0 ? 0 : t);
+  }
   return (uint16_t)(p->period + ch_);
 }
 static bool pulse_muted(Pulse* p, int ch) { return p->period < 8 || sweep_target(p, ch) > 0x7ff; }
@@ -98,18 +104,20 @@ static void apu_cycle(Apu* a) {
     a->tTimer = a->tPeriod;
     if (a->tLen && a->tLin && a->tPeriod >= 2) a->tSeq = (a->tSeq + 1) & 31;
   } else a->tTimer--;
-  // the rest: every other cycle
+  // noise: its period table (kNoise) is in CPU cycles, so it steps every CPU cycle (it was
+  // stepped every other one, which put all the drums and effects an octave low)
+  if (a->nTimer == 0) {
+    a->nTimer = a->nPeriod - 1;
+    int fb = (a->nShift & 1) ^ ((a->nShift >> (a->nMode ? 6 : 1)) & 1);
+    a->nShift = (uint16_t)((a->nShift >> 1) | (fb << 14));
+  } else a->nTimer--;
+  // pulses: every other cycle
   if (a->cycle & 1) {
     for (int i = 0; i < 2; i++) {
       Pulse* p = &a->p[i];
       if (p->timer == 0) { p->timer = p->period; p->seq = (p->seq + 1) & 7; }
       else p->timer--;
     }
-    if (a->nTimer == 0) {
-      a->nTimer = a->nPeriod;
-      int fb = (a->nShift & 1) ^ ((a->nShift >> (a->nMode ? 6 : 1)) & 1);
-      a->nShift = (uint16_t)((a->nShift >> 1) | (fb << 14));
-    } else a->nTimer--;
   }
   // DMC (timer in CPU cycles)
   if (a->dTimer == 0) {

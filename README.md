@@ -1,4 +1,4 @@
-# Contra Force Recomp (v1.0)
+# Contra Force Recomp (v1.1)
 
 An unofficial PC port of the NES game **Contra Force (USA)**, made by static recompilation: the
 game's 6502 code is translated to C (`tools/recomp.py`) and compiled into a native Windows program.
