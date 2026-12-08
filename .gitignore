@@ -20,3 +20,5 @@ tools/__pycache__/
 /third_party/SDL2/BUGS.txt
 /third_party/SDL2/README.txt
 /third_party/SDL2/WhatsNew.txt
+# raw sources for extras/ (tools/prepare_extras.py)
+/box art/

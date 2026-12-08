@@ -347,7 +347,6 @@ static GLuint s_ssFbo, s_ssTex;
 static int s_ssW, s_ssH;
 
 static void draw_scene(int winW, int winH, bool black);
-static void draw_overlay(int winW, int winH, const uint32_t* overlay, int ow, int oh);
 
 void video_draw(int winW, int winH, bool black, const uint32_t* overlay, int ow, int oh) {
   static const int kResH[RES_MODES] = {0, 1080, 1440, 2160};
@@ -379,7 +378,7 @@ void video_draw(int winW, int winH, bool black, const uint32_t* overlay, int ow,
   } else {
     draw_scene(winW, winH, black);
   }
-  draw_overlay(winW, winH, overlay, ow, oh);
+  video_draw_overlay(winW, winH, overlay, ow, oh);
 }
 
 static void draw_scene(int winW, int winH, bool black) {
@@ -430,7 +429,9 @@ static void draw_scene(int winW, int winH, bool black) {
   }
 }
 
-static void draw_overlay(int winW, int winH, const uint32_t* overlay, int ow, int oh) {
+// blends an RGBA canvas over the bound framebuffer, fitted into the window keeping its shape
+void video_draw_overlay(int winW, int winH, const uint32_t* overlay, int ow, int oh) {
+  glViewport(0, 0, winW, winH);
   if (overlay) {
     glBindVertexArray(s_vao);
     glActiveTexture(GL_TEXTURE0);
@@ -444,6 +445,9 @@ static void draw_overlay(int winW, int winH, const uint32_t* overlay, int ow, in
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
       s_ovW = ow; s_ovH = oh;
     }
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ow, oh, GL_RGBA, GL_UNSIGNED_BYTE, overlay);
     // fit the overlay canvas (keeping its aspect) into the window
     double sc = fmin((double)winW / ow, (double)winH / oh);

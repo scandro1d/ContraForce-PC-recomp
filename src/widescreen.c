@@ -162,3 +162,10 @@ void ws_debug(FILE* f) {
   for (int i = 0; i < 64; i++) fprintf(f, " %d", W.tag[i] == INT_MIN ? -9999 : W.tag[i]);
   fprintf(f, "\n");
 }
+
+// The game's main mode is $20 (0: title and intro, 3: playing); while playing, $44 steps through
+// 1-2 (player select), 3 (stage loading), 4 (in the stage). The title, intro and player select
+// screens never scroll and the game draws them for the 256 px view only.
+bool ws_fill_sides(void) {
+  return g_ram[0x20] == 0 || (g_ram[0x20] == 3 && g_ram[0x44] >= 1 && g_ram[0x44] <= 2);
+}

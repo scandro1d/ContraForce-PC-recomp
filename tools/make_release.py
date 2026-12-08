@@ -12,7 +12,7 @@ OUT = os.path.join(os.path.dirname(ROOT), 'ContraForce-Recomp-v%s.zip' % VERSION
 FILES = ['builder.exe', 'README.md', '.gitignore', 'build.bat', 'CMakeLists.txt',
          'third_party/SDL2/lib/x64/SDL2.dll', 'third_party/SDL2/lib/x64/SDL2.lib',
          'third_party/SDL2/lib/x64/SDL2main.lib', 'third_party/SDL2/COPYING.txt', 'third_party/SDL2/README-SDL.txt']
-DIRS = ['config', 'res', 'src', 'tools', 'third_party/SDL2/include']
+DIRS = ['config', 'extras', 'res', 'src', 'tools', 'third_party/SDL2/include']
 SKIP_EXT = ('.pyc', '.obj', '.res', '.exe', '.nes', '.ini', '.state')
 
 

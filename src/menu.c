@@ -1,5 +1,6 @@
 // In-game settings menu (F2 / Esc, or L3+R3 on a gamepad), drawn into a small RGBA canvas with
-// a built-in 5x7 font. The game is paused while it is open.
+// a built-in 5x7 font. The game is paused while it is open. Pop-up messages and the 3D viewer's
+// text use the game's own font, read from the ROM at start-up (menu_set_rom_font).
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -10,6 +11,12 @@
 #define CW 480
 #define CH 270
 static uint32_t s_canvas[CW * CH];
+// the 3D viewer's text: a taller canvas as wide as the window's shape
+#define HUD_CH 360
+#define HUD_MAXW (HUD_CH * 3)
+static uint32_t s_hudCanvas[HUD_MAXW * HUD_CH];
+static uint32_t* s_cv = s_canvas;   // canvas being drawn into
+static int s_cw = CW, s_ch = CH;
 
 // 5x7 glyphs for ' '..'_' (lowercase is drawn as uppercase); bit 4 = leftmost column
 static const uint8_t kFont[64][7] = {
@@ -32,8 +39,8 @@ static inline uint32_t rgba(int r, int g, int b, int a) { return (uint32_t)(r | 
 
 static void fill(int x, int y, int w, int h, uint32_t c) {
   for (int j = y; j < y + h; j++) {
-    if (j < 0 || j >= CH) continue;
-    for (int i = x; i < x + w; i++) if (i >= 0 && i < CW) s_canvas[j * CW + i] = c;
+    if (j < 0 || j >= s_ch) continue;
+    for (int i = x; i < x + w; i++) if (i >= 0 && i < s_cw) s_cv[j * s_cw + i] = c;
   }
 }
 
@@ -46,10 +53,10 @@ static int text(int x, int y, uint32_t c, const char* s) {
       for (int b = 0; b < 5; b++)
         if (g[r] & (16 >> b)) {
           int px = x + b, py = y + r;
-          if (px >= 0 && px < CW && py >= 0 && py < CH) {
-            s_canvas[py * CW + px] = c;
-            if (py + 1 < CH && px + 1 < CW) {
-              uint32_t* sh = &s_canvas[(py + 1) * CW + px + 1];
+          if (px >= 0 && px < s_cw && py >= 0 && py < s_ch) {
+            s_cv[py * s_cw + px] = c;
+            if (py + 1 < s_ch && px + 1 < s_cw) {
+              uint32_t* sh = &s_cv[(py + 1) * s_cw + px + 1];
               if ((*sh >> 24) < 200) *sh = rgba(0, 0, 0, 220);
             }
           }
@@ -60,10 +67,88 @@ static int text(int x, int y, uint32_t c, const char* s) {
 }
 static int text_w(const char* s) { return (int)strlen(s) * 6; }
 
+// ------------------------------------------------------------------ the game's font
+// Contra Force writes all its text ("NEOCITY 1992", the stage and score screens) with one 8x8
+// font: one colour, 2 px wide strokes, 7 rows tall under a blank top row. It is in the
+// background tiles of CHR bank $7C (1 KB): '1'-'9' $01-$09, '0' $0A, '-' $0B, '?' $0C, '!' $0D,
+// A-Z $11-$2A, '.' $2C, ',' $2D, '\'' $2E. It is read from the ROM at start-up; nothing from the
+// game is stored here. Characters the game has no glyph for are drawn in the same style: a few
+// by hand below, the rest from the 5x7 menu font with its strokes doubled.
+static uint8_t s_rf[96][8];   // ASCII ' '..DEL, bit 7 = leftmost column
+static const struct { char c; uint8_t rows[8]; } kRfExtra[] = {
+  {'+', {0x00, 0x18, 0x18, 0x7e, 0x7e, 0x18, 0x18, 0x00}},
+  {'/', {0x00, 0x03, 0x06, 0x0c, 0x18, 0x30, 0x60, 0x00}},
+  {':', {0x00, 0x18, 0x18, 0x00, 0x00, 0x18, 0x18, 0x00}},
+  {'(', {0x00, 0x0c, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0c}},
+  {')', {0x00, 0x30, 0x18, 0x0c, 0x0c, 0x0c, 0x18, 0x30}},
+  {'=', {0x00, 0x00, 0x7e, 0x7e, 0x00, 0x7e, 0x7e, 0x00}},
+  {'%', {0x00, 0x62, 0x66, 0x0c, 0x18, 0x30, 0x66, 0x46}}};
+
+void menu_set_rom_font(const uint8_t* rom, int size) {
+  // fallback for every character: the 5x7 pattern with each stroke 2 px wide, in rows 1-7
+  for (int c = 0; c < 64; c++)
+    for (int r = 0; r < 7; r++) {
+      uint8_t p = kFont[c][r], o = 0;
+      for (int b = 0; b < 5; b++)
+        if (p & (16 >> b)) o |= (uint8_t)(0xc0 >> (b + 1));
+      s_rf[c][r + 1] = o;
+    }
+  for (int i = 0; i < (int)(sizeof(kRfExtra) / sizeof(kRfExtra[0])); i++) memcpy(s_rf[kRfExtra[i].c - 32], kRfExtra[i].rows, 8);
+  if (rom && size >= 16 && !memcmp(rom, "NES\x1a", 4)) {
+    long ofs = 16 + (rom[6] & 4 ? 512 : 0) + (long)rom[4] * 16384 + 0x7c * 1024;
+    if (rom[5] * 8192 >= 0x7c * 1024 + 0x300 && ofs + 0x300 <= size) {
+      const uint8_t* t = rom + ofs;
+      static const struct { char c; int t; } kMap[] = {{'0', 0x0a}, {'-', 0x0b}, {'?', 0x0c}, {'!', 0x0d},
+                                                       {'.', 0x2c}, {',', 0x2d}, {'\'', 0x2e}};
+      for (int i = 0; i < 9; i++)
+        for (int r = 0; r < 8; r++) s_rf['1' + i - 32][r] = t[(1 + i) * 16 + r] | t[(1 + i) * 16 + 8 + r];
+      for (int i = 0; i < 26; i++)
+        for (int r = 0; r < 8; r++) s_rf['A' + i - 32][r] = t[(0x11 + i) * 16 + r] | t[(0x11 + i) * 16 + 8 + r];
+      for (int i = 0; i < (int)(sizeof(kMap) / sizeof(kMap[0])); i++)
+        for (int r = 0; r < 8; r++) s_rf[kMap[i].c - 32][r] = t[kMap[i].t * 16 + r] | t[kMap[i].t * 16 + 8 + r];
+    }
+  }
+  memset(s_rf[0], 0, 8);
+}
+
+static const uint8_t* rf_glyph(int ch) {
+  ch = toupper(ch);   // the game has capitals only
+  if (ch < 32 || ch > 127) ch = '?';
+  return s_rf[ch - 32];
+}
+static bool rf_px(const uint8_t* g, int x, int y) { return x >= 0 && x < 8 && y >= 0 && y < 8 && (g[y] & (0x80 >> x)); }
+
+// game-font text at `scale` x, 8 * scale px per character like the game, with a 1 px (x scale)
+// black outline so it reads on any background
+static int gtext(int x, int y, uint32_t c, const char* s, int scale) {
+  const uint32_t edge = rgba(0, 0, 0, 255);
+  for (; *s; s++, x += 8 * scale) {
+    const uint8_t* g = rf_glyph((unsigned char)*s);
+    for (int gy = -1; gy <= 8; gy++)
+      for (int gx = -1; gx <= 8; gx++) {
+        bool on = rf_px(g, gx, gy), near = false;
+        if (!on)
+          for (int dy = -1; dy <= 1 && !near; dy++)
+            for (int dx = -1; dx <= 1; dx++) if (rf_px(g, gx + dx, gy + dy)) { near = true; break; }
+        if (!on && !near) continue;
+        for (int sy = 0; sy < scale; sy++)
+          for (int sx = 0; sx < scale; sx++) {
+            int px = x + gx * scale + sx, py = y + gy * scale + sy;
+            if (px < 0 || px >= s_cw || py < 0 || py >= s_ch) continue;
+            uint32_t* d = &s_cv[py * s_cw + px];
+            if (on) *d = c;
+            else if (*d != c) *d = edge;   // never over the letter before
+          }
+      }
+  }
+  return x;
+}
+static int gtext_w(const char* s, int scale) { return (int)strlen(s) * 8 * scale; }
+
 // ------------------------------------------------------------------ menu model
 enum { IT_PAGE, IT_CHOICE, IT_INT, IT_BOOL, IT_ACTION, IT_CONFIRM, IT_KEY, IT_PAD, IT_HOTKEY, IT_INFO, IT_BACK };
 enum { P_MAIN, P_DISPLAY, P_EFFECTS, P_COLOR, P_ENH, P_AUDIO, P_KEYS1, P_KEYS2, P_PAD1, P_PAD2, P_HOTKEYS,
-       P_CONFIRM, P_COUNT };
+       P_EXTRAS, P_CONFIRM, P_COUNT };
 
 typedef struct Item {
   const char* label;
@@ -100,7 +185,7 @@ static const char* const kLat[] = {"Low (25 ms)", "Normal (45 ms)", "Safe (90 ms
 static const char* const kPageTitle[P_COUNT] = {
   "CONTRA FORCE RECOMP", "DISPLAY", "SCREEN EFFECTS", "COLOUR", "ENHANCEMENTS", "AUDIO",
   "KEYBOARD - PLAYER 1", "KEYBOARD - PLAYER 2", "GAMEPAD - PLAYER 1", "GAMEPAD - PLAYER 2", "HOTKEYS",
-  "ARE YOU SURE?"};
+  "EXTRAS", "ARE YOU SURE?"};
 
 static Item s_items[P_COUNT][24];
 static int s_count[P_COUNT];
@@ -122,6 +207,7 @@ static void build(void) {
   add(P_MAIN, (Item){"Gamepad - player 1", IT_PAGE, 0, 0, 0, 0, 0, P_PAD1, "First connected gamepad"});
   add(P_MAIN, (Item){"Gamepad - player 2", IT_PAGE, 0, 0, 0, 0, 0, P_PAD2, "Second connected gamepad"});
   add(P_MAIN, (Item){"Hotkeys", IT_PAGE, 0, 0, 0, 0, 0, P_HOTKEYS, NULL});
+  add(P_MAIN, (Item){"Extras", IT_PAGE, 0, 0, 0, 0, 0, P_EXTRAS, "The box and the cartridge in 3D"});
   add(P_MAIN, (Item){"Save state", IT_ACTION, 0, 0, 0, 0, 0, MA_SAVE, "Keyboard key: Hotkeys page"});
   add(P_MAIN, (Item){"Load state", IT_ACTION, 0, 0, 0, 0, 0, MA_LOAD, "Keyboard key: Hotkeys page"});
   add(P_MAIN, (Item){"Restart game", IT_CONFIRM, 0, 0, 0, 0, 0, MA_RESET, "Power-cycle the console (unsaved progress is lost)"});
@@ -199,6 +285,8 @@ static void build(void) {
   for (int h = 0; h < HK_COUNT; h++)
     add(P_HOTKEYS, (Item){g_hotkeyNames[h], IT_HOTKEY, &s->hotkey[h], 0, 0, 0, 0, h,
                           "F1, F3-F10, F12. Taken keys swap. F2 menu, F11 fullscreen"});
+  add(P_EXTRAS, (Item){"View box", IT_ACTION, 0, 0, 0, 0, 0, MA_VIEW_BOX, "Turn it around, zoom in on the artwork"});
+  add(P_EXTRAS, (Item){"View cartridge", IT_ACTION, 0, 0, 0, 0, 0, MA_VIEW_CART, "The Game Pak, in 3D"});
   for (int p = 1; p < P_CONFIRM; p++) add(p, (Item){"Back", IT_BACK, 0, 0, 0, 0, 0, 0, NULL});
 }
 
@@ -220,7 +308,12 @@ void menu_restart_done(void) { s_restartPending = false; }
 bool menu_is_menu_key(SDL_Scancode sc) {
   return sc == SDL_SCANCODE_F2 || sc == SDL_SCANCODE_ESCAPE;
 }
-void menu_open(void) { build(); s_open = true; s_page = P_MAIN; s_depth = 0; s_capture = 0; }
+void menu_open(void) { build(); s_toast[0] = 0; s_open = true; s_page = P_MAIN; s_depth = 0; s_capture = 0; }
+void menu_open_extras(void) {
+  menu_open();
+  s_stack[s_depth++] = P_MAIN;
+  s_page = P_EXTRAS;
+}
 void menu_close(void) {
   s_open = false; s_capture = 0; s_action = MA_CLOSED;
   if (s_restartPending) menu_toast("Some changes apply after Restart game");
@@ -233,6 +326,10 @@ void menu_toast(const char* fmt, ...) {
   vsnprintf(s_toast, sizeof(s_toast), fmt, ap);
   va_end(ap);
   s_toastUntil = SDL_GetTicks() + 2500;
+}
+void menu_notice(Uint32 ms, const char* text) {
+  snprintf(s_toast, sizeof(s_toast), "%s", text);
+  s_toastUntil = SDL_GetTicks() + ms;
 }
 void menu_set_status(const char* t) { snprintf(s_status, sizeof(s_status), "%s", t ? t : ""); }
 
@@ -250,7 +347,10 @@ static void change(Item* it, int dir) {
   if (it->val == &g_set.padFastRewind || it->val == &g_set.padStates) settings_fix_pad_binds(it->val);
 }
 
+void (*g_menuSound)(void);
+
 static void activate(Item* it) {
+  if (g_menuSound) g_menuSound();
   switch (it->type) {
     case IT_PAGE:
       if (s_depth < 8) s_stack[s_depth++] = s_page;
@@ -372,6 +472,7 @@ const uint32_t* menu_render(int* w, int* h) {
   bool toast = s_toast[0] && SDL_GetTicks() < s_toastUntil;
   if (!s_open && !toast && !s_status[0]) return NULL;
   memset(s_canvas, 0, sizeof(s_canvas));
+  s_cv = s_canvas; s_cw = CW; s_ch = CH;
   if (s_open) {
     const uint32_t panel = rgba(10, 8, 12, 222), hi = rgba(150, 40, 40, 235);
     const uint32_t white = rgba(235, 232, 230, 255), dim = rgba(150, 145, 140, 255);
@@ -412,13 +513,74 @@ const uint32_t* menu_render(int* w, int* h) {
     else if (s_page == P_MAIN && s_restartPending)
       text(px + 10, py + ph - 24, warn, "Some changed settings apply after Restart game");
   }
-  if (toast) {
-    int tw = text_w(s_toast) + 12;
-    fill((CW - tw) / 2, CH - 30, tw, 14, rgba(0, 0, 0, 200));
-    text((CW - tw) / 2 + 6, CH - 27, rgba(250, 235, 200, 255), s_toast);
+  if (toast) {   // in the game's font, on a panel like the menu's
+    int tw = gtext_w(s_toast, 1) + 20, tx = (CW - tw) / 2, ty = CH - 34;
+    fill(tx, ty, tw, 18, rgba(10, 8, 12, 225));
+    fill(tx, ty, tw, 1, rgba(255, 190, 70, 255));
+    fill(tx, ty + 17, tw, 1, rgba(255, 190, 70, 255));
+    gtext(tx + 10, ty + 4, rgba(248, 248, 248, 255), s_toast, 1);
   }
   if (s_status[0] && !s_open) text(4, 4, rgba(200, 255, 200, 255), s_status);
   *w = CW;
   *h = CH;
   return s_canvas;
+}
+
+// ------------------------------------------------------------------ 3D viewer text
+static void frame_box(int x, int y, int w, int h, uint32_t bg, uint32_t edge) {
+  fill(x, y, w, h, bg);
+  fill(x, y, w, 1, edge);
+  fill(x, y + h - 1, w, 1, edge);
+  fill(x, y, 1, h, edge);
+  fill(x + w - 1, y, 1, h, edge);
+}
+
+const uint32_t* menu_render_viewer_hud(int winW, int winH, const ViewerHud* v, int* w, int* h, int btn[4]) {
+  int cw = winH > 0 ? (int)((double)HUD_CH * winW / winH + 0.5) : HUD_CH * 16 / 9;
+  if (cw < HUD_CH * 4 / 3) cw = HUD_CH * 4 / 3;   // narrower windows: the canvas is fitted with bars
+  if (cw > HUD_MAXW) cw = HUD_MAXW;
+  s_cv = s_hudCanvas; s_cw = cw; s_ch = HUD_CH;
+  memset(s_hudCanvas, 0, (size_t)cw * HUD_CH * 4);
+  const uint32_t accent = rgba(255, 190, 70, 255), red = rgba(200, 40, 30, 255);
+  const uint32_t white = rgba(248, 248, 248, 255), dim = rgba(200, 196, 190, 255);
+  const uint32_t panel = rgba(10, 8, 12, 222), hi = rgba(150, 40, 40, 235);
+  // title (2x) and the line under it
+  gtext((cw - gtext_w(v->title, 2)) / 2, 18, accent, v->title, 2);
+  fill((cw - gtext_w(v->title, 2)) / 2, 38, gtext_w(v->title, 2), 2, red);
+  if (v->sub && v->sub[0]) gtext((cw - gtext_w(v->sub, 1)) / 2, 46, white, v->sub, 1);
+  if (v->loading) {
+    const char* l = "LOADING...";
+    gtext((cw - gtext_w(l, 1)) / 2, HUD_CH / 2 - 4, white, l, 1);
+  }
+  // the Controls button at the bottom
+  const char* bl = "CONTROLS";
+  int bw = gtext_w(bl, 1) + 24, bh = 18, bx = (cw - bw) / 2, by = HUD_CH - 30;
+  frame_box(bx, by, bw, bh, v->hover ? hi : panel, accent);
+  gtext(bx + 12, by + 5, v->hover ? white : dim, bl, 1);
+  btn[0] = bx; btn[1] = by; btn[2] = bw; btn[3] = bh;
+  if (v->hint && !v->loading) gtext((cw - gtext_w(v->hint, 1)) / 2, by - 18, white, v->hint, 1);
+  // the table of controls, above the button
+  if (v->ctlOpen && v->nrows > 0) {
+    int colw[4] = {0}, gap = 16, lh = 13;
+    for (int r = 0; r < v->nrows; r++)
+      for (int c = 0; c < 4; c++)
+        if (v->rows[r][c] && gtext_w(v->rows[r][c], 1) > colw[c]) colw[c] = gtext_w(v->rows[r][c], 1);
+    int tbw = colw[0] + colw[1] + colw[2] + colw[3] + 3 * gap + 24;
+    int tbh = v->nrows * lh + 12;
+    int tx = (cw - tbw) / 2, ty = by - 10 - tbh;
+    frame_box(tx, ty, tbw, tbh, panel, accent);
+    for (int r = 0; r < v->nrows; r++) {
+      int x = tx + 12, y = ty + 8 + r * lh;
+      if (r == 1) fill(tx + 8, y - 3, tbw - 16, 1, rgba(255, 190, 70, 120));
+      for (int c = 0; c < 4; c++) {
+        const char* t = v->rows[r][c];
+        if (t && t[0]) gtext(x, y, r == 0 || c == 0 ? accent : white, t, 1);
+        x += colw[c] + gap;
+      }
+    }
+  }
+  s_cv = s_canvas; s_cw = CW; s_ch = CH;
+  *w = cw;
+  *h = HUD_CH;
+  return s_hudCanvas;
 }

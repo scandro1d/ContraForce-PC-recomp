@@ -52,6 +52,8 @@ static SDL_GameController* pad_for_player(int player) {
   return NULL;
 }
 
+SDL_GameController* pad_first(void) { return pad_for_player(0); }
+
 uint8_t pad_nes_buttons(int player, uint32_t frame) {
   uint32_t st = 0;
   const Uint8* ks = SDL_GetKeyboardState(NULL);

@@ -10,6 +10,9 @@ void ws_assume_loaded(void);  // after loading a state that has no widescreen da
 void ws_note_nt_write(uint16_t addr);
 void ws_line_begin(int y, int scrollX, int ntBase, int coarseY, int ext, uint8_t* valid);
 void ws_frame_end(void);
+// The title, the intro scenes and the player select screen are drawn for 256 px only. On those
+// screens the side areas continue the picture's edges instead of showing the backdrop.
+bool ws_fill_sides(void);
 
 // Sprites the game drops because their 9-bit screen X lies outside 0..255. The game's sprite
 // writer is hooked; the dropped sprites are kept here and drawn in the side areas.

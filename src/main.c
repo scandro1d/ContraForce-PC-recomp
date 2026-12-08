@@ -17,6 +17,7 @@
 #include "video.h"
 #include "menu.h"
 #include "input_map.h"
+#include "viewer.h"
 
 #define APP_NAME "Contra Force Recomp"
 static const double kFrameRate = 60.0988;   // NTSC NES
@@ -216,6 +217,8 @@ static void apply_fullscreen(void) {
     menu_toast("Display mode %dx%d %d Hz (closest supported)", got.w, got.h, got.refresh_rate);
 }
 
+extern uint8_t g_ram[0x800];   // the NES work RAM (cpu_rt.h)
+static void menu_sfx_render(void);
 static void open_audio(void) {
   if (s_audio) { SDL_CloseAudioDevice(s_audio); s_audio = 0; }
   static const int targetMs[LAT_MODES] = {25, 45, 90}, bufSamples[LAT_MODES] = {256, 512, 1024};
@@ -229,6 +232,7 @@ static void open_audio(void) {
   s_audioTargetMs = targetMs[g_set.latency];
   g_apuCyclesPerSample = kCpuHz / s_audioRate;
   if (s_audio) SDL_PauseAudioDevice(s_audio, 0);
+  menu_sfx_render();
 }
 
 // ------------------------------------------------------------------ one emulated frame
@@ -236,6 +240,90 @@ static int16_t s_mono[8192];
 static int16_t s_stereo[16384];
 static int s_lastExt;
 static uint32_t s_inputFrame;
+
+// ------------------------------------------------------------------ menu select sound
+// Selecting a menu item plays the game's own sound $62, the one heard when a commando is picked on
+// the player select screen. It is recorded from a fresh power-on: the game queues sounds in a
+// 16-entry ring at $0390 (write index $0362, routine $FECA) and the intro before the title music
+// is silent, so the effect is recorded on its own. The game's state is put back afterwards.
+#define MENU_SFX_ID 0x62
+#define MENU_SFX_AT 200   // frames after power-on: the sound driver is running, nothing is playing
+static int16_t* s_menuSfx;
+static int s_menuSfxLen, s_menuSfxPos;
+
+static void menu_sfx_render(void) {
+  free(s_menuSfx);
+  s_menuSfx = NULL;
+  s_menuSfxLen = s_menuSfxPos = 0;
+  uint8_t* saved = NULL;
+  int savedLen = rt_save_state(&saved);
+  double cps = g_apuCyclesPerSample;
+  uint8_t pad0 = g_padState[0], pad1 = g_padState[1];
+  g_apuCyclesPerSample = kCpuHz / s_audioRate;
+  g_padState[0] = g_padState[1] = 0;
+  apu_take_samples(s_mono, 8192);   // drop the game's own samples not yet played
+  rt_reset();
+  for (int f = 0; f < MENU_SFX_AT; f++) { rt_run_frame(); apu_take_samples(s_mono, 8192); }
+  g_ram[0x390 + (g_ram[0x362] & 15)] = MENU_SFX_ID;
+  g_ram[0x362] = (uint8_t)((g_ram[0x362] + 1) & 15);
+  int cap = s_audioRate * 2, len = 0;
+  int16_t* buf = malloc((size_t)cap * 2);
+  for (int f = 0; f < 120 && buf && len < cap; f++) {
+    rt_run_frame();
+    int k = apu_take_samples(s_mono, 8192);
+    if (k > cap - len) k = cap - len;
+    memcpy(buf + len, s_mono, (size_t)k * 2);
+    len += k;
+  }
+  rt_load_state(saved, savedLen);
+  free(saved);
+  apu_take_samples(s_mono, 8192);
+  g_apuCyclesPerSample = cps;
+  g_padState[0] = pad0;
+  g_padState[1] = pad1;
+  if (!buf) return;
+  // trim the silence before and after; the last 5 ms fade out
+  int a = 0, b = len;
+  while (a < len && abs(buf[a]) < 48) a++;
+  while (b > a && abs(buf[b - 1]) < 48) b--;
+  int fade = s_audioRate / 200;
+  for (int i = 0; i < fade && b - 1 - i >= a; i++) buf[b - 1 - i] = (int16_t)(buf[b - 1 - i] * i / fade);
+  if (b > a) {
+    memmove(buf, buf + a, (size_t)(b - a) * 2);
+    s_menuSfx = buf;
+    s_menuSfxLen = s_menuSfxPos = b - a;   // nothing playing yet
+  } else {
+    free(buf);
+  }
+}
+
+// called by the menu: starts the sound (again) from its beginning
+static void menu_sound(void) {
+  if (s_menuSfx && g_set.audio) s_menuSfxPos = 0;
+}
+
+// adds what is left of the sound to n game samples
+static void menu_sfx_mix(int16_t* s, int n) {
+  for (int i = 0; i < n && s_menuSfxPos < s_menuSfxLen; i++) {
+    int v = s[i] + s_menuSfx[s_menuSfxPos++];
+    s[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+  }
+}
+
+// while the game is paused (menu, 3D viewer) the sound is fed to the device on its own
+static void menu_sfx_feed_paused(void) {
+  if (!s_audio || s_menuSfxPos >= s_menuSfxLen) return;
+  int queued = (int)(SDL_GetQueuedAudioSize(s_audio) / 4);
+  int want = s_audioRate * s_audioTargetMs / 1000 * 2 - queued;
+  if (want <= 0) return;
+  if (want > 4096) want = 4096;
+  static int16_t m[4096];
+  memset(m, 0, (size_t)want * 2);
+  menu_sfx_mix(m, want);
+  int vol = g_set.volume;
+  for (int i = 0; i < want; i++) s_stereo[i * 2] = s_stereo[i * 2 + 1] = (int16_t)(m[i] * vol / 100);
+  SDL_QueueAudio(s_audio, s_stereo, want * 4);
+}
 
 static void run_game_frame(bool withAudio) {
   apply_enhancements();
@@ -252,6 +340,7 @@ static void run_game_frame(bool withAudio) {
   g_apuCyclesPerSample = kCpuHz / (s_audioRate * (1.0 + adj));
   rt_run_frame();
   int n = apu_take_samples(s_mono, 8192);
+  if (withAudio) menu_sfx_mix(s_mono, n);
   if (s_audio && withAudio && g_set.audio && queued < target * 4) {
     int vol = g_set.volume;
     for (int i = 0; i < n; i++) {
@@ -478,6 +567,63 @@ static int run_test(int argc, char** argv) {
     free(px);
     break;
   }
+  // --view=SPEC: render the 3D viewer (box|cart[@yaw,pitch,zoom][#]) into <out>_view.bmp at
+  // --viewsize=WxH (default 1600x900) with a hidden OpenGL window
+  for (int i = 1; i < argc; i++) {
+    if (strncmp(argv[i], "--view=", 7)) continue;
+    int vw = 1600, vh = 900;
+    for (int j = 1; j < argc; j++) sscanf(argv[j], "--viewsize=%dx%d", &vw, &vh);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_Window* w = SDL_CreateWindow("test", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    SDL_GLContext ctx = w ? SDL_GL_CreateContext(w) : NULL;
+    if (!ctx || !video_init(w)) { if (log) fprintf(log, "GL init failed: %s%c", SDL_GetError(), 10); break; }
+    viewer_init(NULL, s_base);
+    if (!viewer_debug_open(argv[i] + 7)) { if (log) fprintf(log, "bad --view spec%c", 10); break; }
+    char p2[1200];
+    snprintf(p2, sizeof(p2), "%s_view.bmp", out);
+    double ms = 0;
+    bool ok = viewer_render_to_bmp(vw, vh, p2, &ms);
+    if (log) fprintf(log, "view %s: %s, first frame (with loading) %.0f ms%c", argv[i] + 7, ok ? "ok" : "GL error", ms, 10);
+    viewer_close();
+    break;
+  }
+  // --menusfx: record the menu's select sound into <out>_menusfx.wav (48 kHz mono)
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--menusfx")) continue;
+    uint8_t *before, *after;
+    int nb = rt_save_state(&before);
+    menu_sfx_render();
+    int na = rt_save_state(&after);
+    if (log) fprintf(log, "menu sound: %d samples (%.2f s), game state %s%c", s_menuSfxLen, s_menuSfxLen / 48000.0,
+                     na == nb && !memcmp(before, after, nb) ? "unchanged" : "CHANGED", 10);
+    free(before);
+    free(after);
+    char p2[1200];
+    snprintf(p2, sizeof(p2), "%s_menusfx.wav", out);
+    FILE* f = fopen(p2, "wb");
+    if (f) {
+      uint32_t data = (uint32_t)s_menuSfxLen * 2, riff = data + 36, sr = 48000, br = 96000, fmt = 16;
+      uint16_t pcm = 1, ch = 1, ba = 2, bits = 16;
+      fwrite("RIFF", 1, 4, f); fwrite(&riff, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f); fwrite(&fmt, 4, 1, f);
+      fwrite(&pcm, 2, 1, f); fwrite(&ch, 2, 1, f); fwrite(&sr, 4, 1, f); fwrite(&br, 4, 1, f);
+      fwrite(&ba, 2, 1, f); fwrite(&bits, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
+      if (s_menuSfx) fwrite(s_menuSfx, 2, (size_t)s_menuSfxLen, f);
+      fclose(f);
+    }
+  }
+  // --notice: save the overlay canvas with the start-up hint to <out>_notice.bmp
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--notice")) continue;
+    menu_notice(7000, "Press F2 or L3 + R3 for settings");
+    int w, h;
+    const uint32_t* cv = menu_render(&w, &h);
+    char p2[1200];
+    snprintf(p2, sizeof(p2), "%s_notice.bmp", out);
+    SDL_Surface* s = cv ? SDL_CreateRGBSurfaceWithFormatFrom((void*)cv, w, h, 32, w * 4, SDL_PIXELFORMAT_ABGR8888) : NULL;
+    if (s) { SDL_SaveBMP(s, p2); SDL_FreeSurface(s); }
+  }
   // --menu=Key,Key,...: open the menu, replay key presses (SDL key names, or Pad:a gamepad
   // buttons), save the menu canvas after each step and log the resulting action
   for (int i = 1; i < argc; i++) {
@@ -565,6 +711,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   rt_set_entries_path(entriesPath);
+  menu_set_rom_font(rom, romSize);
   if (test) return run_test(argc, argv);
 
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -616,13 +763,22 @@ int main(int argc, char** argv) {
   unsigned padHkPrev = 0;
   Uint32 lastEntriesFlush = SDL_GetTicks(), fpsTimer = SDL_GetTicks();
   int fpsFrames = 0, fps = 0;
-  menu_toast("F2 or L3+R3: settings menu");
+  viewer_init(s_win, s_base);
+  g_menuSound = menu_sound;
+  menu_notice(7000, "Press F2 or L3 + R3 for settings");
 
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       pad_handle_event(&e);
       if (e.type == SDL_QUIT) running = false;
+      if (viewer_active()) {   // the 3D viewer takes the keyboard, mouse and controller
+        if (e.type == SDL_KEYDOWN && !e.key.repeat &&
+            ((e.key.keysym.scancode == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)) || e.key.keysym.scancode == SDL_SCANCODE_F11))
+          g_set.fullscreen ^= 1;
+        else viewer_event(&e);
+        continue;
+      }
       if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         SDL_Scancode sc = e.key.keysym.scancode;
         if ((sc == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT)) || (sc == SDL_SCANCODE_F11 && !menu_is_open())) {
@@ -644,16 +800,18 @@ int main(int argc, char** argv) {
       if (menu_is_open()) menu_handle_event(&e);
     }
     bool combo = pad_menu_combo();
-    if (combo && !comboHeld) { if (menu_is_open()) menu_close(); else menu_open(); }
+    if (combo && !comboHeld) { if (viewer_active()) viewer_close(); else if (menu_is_open()) menu_close(); else menu_open(); }
     comboHeld = combo;
+    if (viewer_take_closed()) menu_open_extras();   // back from a viewer: to the Extras page
 
     // gamepad shoulder / trigger hotkeys
-    unsigned padHk = menu_is_open() ? 0 : pad_hotkeys();
+    unsigned padHk = menu_is_open() || viewer_active() ? 0 : pad_hotkeys();
     if ((padHk & PADHK_SAVE) && !(padHkPrev & PADHK_SAVE)) save_state();
     if ((padHk & PADHK_LOAD) && !(padHkPrev & PADHK_LOAD)) load_state();
     padHkPrev = padHk;
 
-    switch (menu_take_action()) {
+    int act = menu_take_action();
+    switch (act) {
       case MA_SAVE: save_state(); break;
       case MA_LOAD: load_state(); break;
       case MA_RESET:
@@ -666,6 +824,12 @@ int main(int argc, char** argv) {
         break;
       case MA_QUIT: running = false; break;
       case MA_CLOSED: settings_save(iniPath); break;
+      case MA_VIEW_BOX: case MA_VIEW_CART: {
+        int kind = act == MA_VIEW_BOX ? VIEW_BOX : VIEW_CART;
+        if (viewer_available(kind)) viewer_open(kind);
+        else { menu_open_extras(); menu_toast("Pictures not found: run tools\\prepare_extras.py"); }
+        break;
+      }
       default: break;
     }
 
@@ -697,7 +861,7 @@ int main(int argc, char** argv) {
     double dt = (now - last) / freq;
     last = now;
     const Uint8* ks = SDL_GetKeyboardState(NULL);
-    bool paused = menu_is_open();
+    bool paused = menu_is_open() || viewer_active();
     bool rewinding = !paused && ((g_set.hotkey[HK_REWIND] >= 0 && ks[g_set.hotkey[HK_REWIND]]) || (padHk & PADHK_REWIND));
     bool fast = !paused && !rewinding &&
                 ((g_set.hotkey[HK_FAST] >= 0 && ks[g_set.hotkey[HK_FAST]]) || (padHk & PADHK_FAST));
@@ -722,6 +886,8 @@ int main(int argc, char** argv) {
     bool showImage = !(between && g_set.hzMode == HZ_BFI);
     video_set_blend_override(between && g_set.hzMode == HZ_BLEND ? 1.0f : -1.0f);
 
+    if (paused) menu_sfx_feed_paused();
+
     if (SDL_GetTicks() - fpsTimer >= 1000) {
       fps = fpsFrames;
       fpsFrames = 0;
@@ -738,9 +904,14 @@ int main(int argc, char** argv) {
 
     int dw, dh;
     SDL_GL_GetDrawableSize(s_win, &dw, &dh);
-    int ow = 0, oh = 0;
-    const uint32_t* ov = menu_render(&ow, &oh);
-    video_draw(dw, dh, !showImage, ov, ow, oh);
+    if (viewer_active()) {
+      viewer_update(dt, pad_first());
+      viewer_render(dw, dh);
+    } else {
+      int ow = 0, oh = 0;
+      const uint32_t* ov = menu_render(&ow, &oh);
+      video_draw(dw, dh, !showImage, ov, ow, oh);
+    }
     refreshes++;
     if (dlog && (refreshes == 1 || refreshes == 120)) {
       GLenum err = glGetError();

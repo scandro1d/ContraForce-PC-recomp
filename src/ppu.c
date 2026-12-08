@@ -155,6 +155,58 @@ void ppu_write_reg(uint16_t a, uint8_t v) {
 // ------------------------------------------------------------------ rendering
 static inline bool rendering(void) { return (g_m.ppu.mask & 0x18) != 0; }
 
+// ------------------------------------------------------------------ filled side areas
+// background colour index at screen pixel (sx, sy), seen with the scroll of line y (the screens
+// this is used on do not scroll)
+static uint8_t bg_px_at(int sx, int sy, int y, int scrollX, int ntBase, int coarseY, int fineY, uint16_t ptab) {
+  int ty = ((ntBase >> 1) * 240 + coarseY * 8 + fineY + (sy - y)) % 480;
+  if (ty < 0) ty += 480;
+  int ntV = ty / 240, r = ty % 240, cy = r >> 3, fy = r & 7;
+  int wx = (scrollX + sx) & 511, col = (wx >> 3) & 31, ntx = (wx >> 8) & 1;
+  uint16_t ntaddr = 0x2000 | (((ntV << 1) | ntx) << 10);
+  uint8_t tile = *nt_ptr(ntaddr | (cy << 5) | col);
+  uint8_t attr = *nt_ptr(ntaddr | 0x3c0 | ((cy >> 2) << 3) | (col >> 2));
+  int pl = ((attr >> (((cy & 2) << 1) | (col & 2))) & 3) << 2;
+  uint16_t pa = ptab + tile * 16 + fy;
+  int bit = 7 - (wx & 7);
+  int ci = ((chr_rd(pa) >> bit) & 1) | (((chr_rd(pa + 8) >> bit) & 1) << 1);
+  return ci ? (uint8_t)(pl | ci) : 0;
+}
+
+// The side areas continue the picture from its edge column (these screens have nothing of their
+// own beyond 256 px: the other nametable is empty or holds unrelated tiles). Each side's art may run at a slant
+// (the player select screen's diagonal stripes): once per frame the edge column is compared with
+// the column 8 px inside, shifted up / down, and a clearly better match sets the slant.
+static int s_fillSlope[2], s_fillLastY = 1 << 30;
+static void fill_sides(uint8_t* bgl, int y, int ext, int scrollX, int ntBase, int coarseY, int fineY, uint16_t ptab,
+                       bool hideLeft) {
+  int xl = hideLeft ? 8 : 0, xr = 255;
+  if (y <= s_fillLastY) {   // first line drawn this frame
+    for (int side = 0; side < 2; side++) {
+      int edge = side ? xr : xl, in = side ? xr - 8 : xl + 8;
+      int err[17] = {0};
+      for (int t = -8; t <= 8; t++)
+        for (int sy = 8; sy < 232; sy++)
+          err[t + 8] += bg_px_at(edge, sy, y, scrollX, ntBase, coarseY, fineY, ptab) !=
+                        bg_px_at(in, sy + t, y, scrollX, ntBase, coarseY, fineY, ptab);
+      int best = 0;
+      for (int t = -8; t <= 8; t++) if (err[t + 8] < err[best + 8]) best = t;
+      s_fillSlope[side] = (err[8] >= 8 && err[best + 8] * 5 < err[8] * 3) ? best : 0;
+    }
+  }
+  s_fillLastY = y;
+  for (int x = -ext; x < xl; x++) {
+    int k = xl - x, sy = y + k * s_fillSlope[0] / 8;
+    sy = sy < 0 ? 0 : sy > 239 ? 239 : sy;
+    bgl[x] = bg_px_at(xl, sy, y, scrollX, ntBase, coarseY, fineY, ptab);
+  }
+  for (int x = 256; x < 256 + ext; x++) {
+    int k = x - xr, sy = y + k * s_fillSlope[1] / 8;
+    sy = sy < 0 ? 0 : sy > 239 ? 239 : sy;
+    bgl[x] = bg_px_at(xr, sy, y, scrollX, ntBase, coarseY, fineY, ptab);
+  }
+}
+
 static void render_line(int y) {
   Ppu* p = &g_m.ppu;
   uint32_t* out = g_fb + y * PPU_FB_W + PPU_MAX_EXT;
@@ -204,6 +256,7 @@ static void render_line(int y) {
     if (!(p->mask & 2)) for (int i = 0; i < 8; i++) if (!ext || !wsValid[PPU_MAX_EXT + i]) bgl[i] = 0;
     if (ext) for (int i = -ext; i < 0; i++) if (!wsValid[PPU_MAX_EXT + i]) bgl[i] = 0xff;
     if (ext) for (int i = 256; i < 256 + ext; i++) if (!wsValid[PPU_MAX_EXT + i]) bgl[i] = 0xff;
+    if (ext && ws_fill_sides()) fill_sides(bgl, y, ext, scrollX, ntBase, coarseY, fineY, ptab, !(p->mask & 2));
   } else {
     for (int i = -ext; i < 256 + ext; i++) bgl[i] = 0;
   }

@@ -33,11 +33,11 @@ endif()
 set(CORE_SRC src/rt.c src/ppu.c src/apu.c src/cart.c src/widescreen.c)
 
 add_executable(ContraForce WIN32
-  src/main.c src/config.c src/menu.c src/video.c src/input_map.c ${CORE_SRC} src/app.rc)
+  src/main.c src/config.c src/menu.c src/video.c src/viewer.c src/input_map.c ${CORE_SRC} src/app.rc)
 set_target_properties(ContraForce PROPERTIES OUTPUT_NAME "ContraForce")
 target_include_directories(ContraForce PRIVATE src ${SDL2_DIR_ROOT}/include)
 target_link_libraries(ContraForce PRIVATE cf_gen
-  ${SDL2_DIR_ROOT}/lib/x64/SDL2.lib ${SDL2_DIR_ROOT}/lib/x64/SDL2main.lib opengl32 shell32 comdlg32)
+  ${SDL2_DIR_ROOT}/lib/x64/SDL2.lib ${SDL2_DIR_ROOT}/lib/x64/SDL2main.lib opengl32 shell32 comdlg32 ole32 windowscodecs)
 add_custom_command(TARGET ContraForce POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SDL2_DIR_ROOT}/lib/x64/SDL2.dll $<TARGET_FILE_DIR:ContraForce>)
 
