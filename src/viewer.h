@@ -1,9 +1,9 @@
 #pragma once
-// 3D viewers for the box and the cartridge (Settings > Extras)
+// 3D viewers for the box, the cartridge and the manual (Settings > Extras)
 #include <stdbool.h>
 #include <SDL.h>
 
-enum { VIEW_BOX, VIEW_CART, VIEW_KINDS };
+enum { VIEW_BOX, VIEW_CART, VIEW_MANUAL, VIEW_KINDS };
 
 void viewer_init(SDL_Window* win, const char* baseDir);  // baseDir ends with a path separator
 bool viewer_available(int kind);
@@ -15,7 +15,7 @@ bool viewer_event(const SDL_Event* e);               // true when the viewer use
 void viewer_update(double dt, SDL_GameController* pad);
 // draws the scene and its text into the bound framebuffer (drawable size winW x winH)
 void viewer_render(int winW, int winH);
-// test mode: "box|cart[@yaw,pitch,zoom][#]" ('#': controls table open). Opens the viewer and
+// test mode: "box|cart|manual[:LEAVESx100][@yaw,pitch,zoom][#]" ('#': controls table open). Opens the viewer and
 // loads everything at once.
 bool viewer_debug_open(const char* spec);
 // test mode: renders one frame offscreen and saves it as a BMP (ms: time taken, with loading)

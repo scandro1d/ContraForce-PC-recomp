@@ -1,4 +1,4 @@
-# Contra Force Recomp (v1.2)
+# Contra Force Recomp (v1.3)
 
 An unofficial PC port of the NES game **Contra Force (USA)**, made by static recompilation: the
 game's 6502 code is translated to C (`tools/recomp.py`) and compiled into a native Windows program.
@@ -39,6 +39,11 @@ player select screen), recorded from the game's sound driver at start-up.
   - **Remove slowdown**: gives the game 2x / 3x / 4x CPU time while the picture waits in vblank.
     In a measured stage 1 run, 142 of 900 frames lagged on original timing, 1 with 2x
   - Turbo A / Turbo B buttons with adjustable speed
+- **Cheats**
+  - **Starting lives** [RESTART]: 3 (original), 5, 7, 10, 30, 60 or 99 for each of the four characters. Restart the
+    game for it to take effect (a continue picks it up too). The status bar and the Command Select screen show the real count,
+    the life in play included: 30 lives start as x30, and x01 is the last one (the original showed
+    one less, so its 3 lives started as x02)
 - **Audio**: volume, sample rate [RESTART], latency [RESTART]
 - **Keyboard / Gamepad** for players 1 and 2, every button rebindable (two keys per button);
   the first connected gamepad is player 1, the second player 2
@@ -47,23 +52,27 @@ player select screen), recorded from the game's sound driver at start-up.
   (fullscreen) are fixed
 - **Gamepad shortcuts** (Gamepad page): fast forward / rewind and save / load state each on the triggers or
   the shoulder buttons of any pad (defaults: RT / LT fast forward / rewind, RB / LB save / load)
-- **Extras**: *View box* and *View cartridge* show the game's box and cartridge in 3D (see below)
+- **Extras**: *View box*, *View cartridge* and *View manual* show them in 3D (see below)
 - **Restart game** and **Quit game**, both with a confirmation
 
 Default keys (player 1): arrows, X = A (jump), Z = B (fire), S / A = turbo A / B, Enter = Start,
 Right Shift = Select. Gamepad: south = A, west = B, east / north = turbo.
 
-## Extras: the box and the cartridge in 3D
-Settings > Extras opens a 3D view of the box or the cartridge. Left-drag (or the right stick) turns it,
+## Extras: the box, the cartridge and the manual in 3D
+Settings > Extras opens a 3D view of the box, the cartridge or the manual. Left-drag (or the right stick) turns it,
 right-drag (left stick) moves it, the wheel (triggers, or +/-) zooms, R (Y) resets the view, C (X)
 shows the controls, Esc / F2 (B, Start, or L3 + R3) goes back to the menu.
+
+The manual is the full 16-page booklet. Turn its pages with a click on the left or right half,
+Left / Right, Page Up / Down, or LB / RB; Space or A goes on to the next page.
 
 Its pictures are read from `extras\` next to the exe (or the source tree's `extras\` when run from
 `build\Release`). `tools\prepare_extras.py` (needs Pillow and numpy) makes them from `box art\`:
 the six box faces from `box art\box\`, and the cartridge from
-`box art\cartridge\nes-cartridge\` (the binary FBX model inside `source\NESCartridge.zip` is read
+`box art\nes-cartridge\` (the binary FBX model inside `source\NESCartridge.zip` is read
 by `tools\fbxfile.py`; its colour, normal, occlusion and roughness maps are used), with
-`box art\cartridge\label.jpg` replacing the model's placeholder label.
+`box art\cartridge\label.jpg` replacing the model's placeholder label. The manual's pages are
+cut from the two-page scans in `box art\manual\`.
 
 The pop-up messages (like the "Press F2 or L3 + R3 for settings" hint at start-up) and the 3D view's
 text use the game's own font, read from the ROM when the game starts.
@@ -82,8 +91,8 @@ runs on the built-in interpreter and is logged to `entries_found.txt`; the next 
 `tools\make_icons.py` (needs Pillow) rebuilds the icons from `res\*.png`.
 
 ## Testing
-`ContraForce.exe --test --frames=N --press=Start@200+5,... --dump=F1,F2 [--ws=1] [--oc=N]
-[--render=1920x1080] [--menu=Down,Return,...] [--view=box|cart[@yaw,pitch,zoom][#]] [--notice] [--menusfx] [--wav]
+`ContraForce.exe --test --frames=N --press=Start@200+5,... --dump=F1,F2 [--ws=1] [--oc=N] [--lives=N]
+[--render=1920x1080] [--menu=Down,Return,...] [--view=box|cart|manual[:LEAVESx100][@yaw,pitch,zoom][#]] [--notice] [--menusfx] [--wav]
 --out=prefix` runs headless and writes screenshots, rendered shader images, menu images, 3D view
 images and a log (including lag-frame counts).
 

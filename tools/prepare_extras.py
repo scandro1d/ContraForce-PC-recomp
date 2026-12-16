@@ -2,10 +2,12 @@ r"""Stages the 3D viewer's files (Settings > Extras) from 'box art\' into 'extra
 
   box_front/back/left/right/top/bottom.jpg   the six box faces (box art\box)
   cart.mesh                                  the cartridge model, read from the FBX inside
-                                             box art\cartridge\nes-cartridge\source\NESCartridge.zip
-  cart_color.jpg, cart_normal.jpg,           its textures (box art\cartridge\nes-cartridge\textures), with
+                                             box art\nes-cartridge\source\NESCartridge.zip
+  cart_color.jpg, cart_normal.jpg,           its textures (box art\nes-cartridge\textures), with
   cart_orm.jpg                               box art\cartridge\label.jpg over the model's placeholder
                                              label; ORM = ambient occlusion, roughness, metallic
+  manual_01..16.jpg                          the manual's pages in reading order, cut from the
+                                             scans of two pages each (box art\manual)
 
 Needs Pillow and numpy.
 usage: python tools\prepare_extras.py [source dir] [output dir]
@@ -92,7 +94,7 @@ def triangulate(P, corners):
 
 def do_cart():
     print('cartridge')
-    cdir = os.path.join(SRC, 'cartridge', 'nes-cartridge')
+    cdir = os.path.join(SRC, 'nes-cartridge')
     with zipfile.ZipFile(os.path.join(cdir, 'source', 'NESCartridge.zip')) as z:
         name = next(n for n in z.namelist() if n.lower().endswith('.fbx'))
         root = fbxfile.read(z.read(name))
@@ -180,7 +182,26 @@ def do_cart():
     save_jpg(Image.merge('RGB', (ao, rough.resize(ao.size), metal.resize(ao.size))), 'cart_orm.jpg', cap=2048, q=92)
 
 
+# ------------------------------------------------------------------ manual
+# manual-1 is the back cover + the front cover, manual-2..8 pages 2-3 to 14-15. For each scan: the
+# fold's x (it is off centre), and the pixels to drop at the outer left edge and either side of the
+# fold (the scanner's shadow).
+FOLDS = {1: (1629, 0, 1), 2: (1279, 8, 2), 3: (1303, 8, 2), 4: (1287, 8, 2),
+         5: (1311, 2, 3), 6: (1646, 0, 2), 7: (1298, 6, 5), 8: (1313, 8, 6)}
+
+
+def do_manual():
+    print('manual')
+    for n, (fold, left, gap) in FOLDS.items():
+        im = Image.open(find(os.path.join(SRC, 'manual'), 'manual-%d' % n)).convert('RGB')
+        lp = im.crop((left, 0, fold - gap, im.height))
+        rp = im.crop((fold + gap, 0, im.width - 2, im.height))
+        pages = (16, 1) if n == 1 else (2 * n - 2, 2 * n - 1)
+        for pg, part in zip(pages, (lp, rp)): save_jpg(part, 'manual_%02d.jpg' % pg, q=90)
+
+
 if __name__ == '__main__':
-    what = set(os.environ.get('CF_EXTRAS', 'box,cart').split(','))
+    what = set(os.environ.get('CF_EXTRAS', 'box,cart,manual').split(','))
     if 'box' in what: do_box()
     if 'cart' in what: do_cart()
+    if 'manual' in what: do_manual()

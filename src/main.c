@@ -137,6 +137,7 @@ static void apply_enhancements(void) {
   g_ppuEnh.ext = video_ext_for_mode(g_set.widescreen, g_set.aspect);
   g_ppuEnh.noSpriteLimit = g_set.noSpriteLimit != 0;
   g_overclockLines = settings_overclock_lines(g_set.overclock);
+  g_startLives = g_startLivesChoices[g_set.startLives];
 }
 
 static void save_state(void) {
@@ -452,6 +453,9 @@ static int run_test(int argc, char** argv) {
     else if (!strncmp(a, "--press=", 8)) press = a + 8;
     else if (!strncmp(a, "--ws=", 5)) g_set.widescreen = atoi(a + 5);
     else if (!strncmp(a, "--oc=", 5)) g_set.overclock = atoi(a + 5);
+    else if (!strncmp(a, "--lives=", 8)) {
+      for (int k = 0; k < LIVES_CHOICES; k++) if (g_startLivesChoices[k] == atoi(a + 8)) g_set.startLives = k;
+    }
     else if (!strcmp(a, "--nolimit")) g_set.noSpriteLimit = 1;
     else if (!strcmp(a, "--limit")) g_set.noSpriteLimit = 0;
     else if (!strcmp(a, "--interp")) g_rtForceInterp = true;
@@ -567,7 +571,7 @@ static int run_test(int argc, char** argv) {
     free(px);
     break;
   }
-  // --view=SPEC: render the 3D viewer (box|cart[@yaw,pitch,zoom][#]) into <out>_view.bmp at
+  // --view=SPEC: render the 3D viewer (box|cart|manual[:LEAVESx100][@yaw,pitch,zoom][#]) into <out>_view.bmp at
   // --viewsize=WxH (default 1600x900) with a hidden OpenGL window
   for (int i = 1; i < argc; i++) {
     if (strncmp(argv[i], "--view=", 7)) continue;
@@ -824,8 +828,8 @@ int main(int argc, char** argv) {
         break;
       case MA_QUIT: running = false; break;
       case MA_CLOSED: settings_save(iniPath); break;
-      case MA_VIEW_BOX: case MA_VIEW_CART: {
-        int kind = act == MA_VIEW_BOX ? VIEW_BOX : VIEW_CART;
+      case MA_VIEW_BOX: case MA_VIEW_CART: case MA_VIEW_MANUAL: {
+        int kind = act == MA_VIEW_BOX ? VIEW_BOX : act == MA_VIEW_CART ? VIEW_CART : VIEW_MANUAL;
         if (viewer_available(kind)) viewer_open(kind);
         else { menu_open_extras(); menu_toast("Pictures not found: run tools\\prepare_extras.py"); }
         break;

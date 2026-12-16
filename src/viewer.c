@@ -1,13 +1,13 @@
-// 3D viewers for the box and the cartridge, opened from Settings > Extras.
+// 3D viewers for the box, the cartridge and the manual, opened from Settings > Extras.
 // The pictures and the cartridge model are staged in extras\ by tools\prepare_extras.py and
 // decoded here with WIC (Windows Imaging Component). Drawing is plain OpenGL 3.3: depth-tested,
 // multisampled, lit by a key / fill / rim light; the cartridge uses its normal and occlusion /
 // roughness maps. The text on
 // top (title, Controls button and table) is drawn by menu.c in the game's font.
 //
-// Mouse: left-drag rotates, right-drag pans, the wheel zooms.
-// Controller: right stick rotates, left stick pans, triggers zoom, Y resets.
-// Keyboard: arrows rotate, +/- zoom, R resets.
+// Mouse: left-drag rotates, right-drag pans, the wheel zooms, a click turns a manual page.
+// Controller: right stick rotates, left stick pans, triggers zoom, LB / RB turn pages, Y resets.
+// Keyboard: arrows rotate (Left / Right turn pages in the manual), +/- zoom, R resets.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -169,6 +169,7 @@ static const char* kBgFs =
 // ------------------------------------------------------------------ small math
 typedef struct { double x, y, z; } V3;
 static V3 v3(double x, double y, double z) { V3 r = {x, y, z}; return r; }
+static V3 vadd(V3 a, V3 b) { return v3(a.x + b.x, a.y + b.y, a.z + b.z); }
 static V3 vsub(V3 a, V3 b) { return v3(a.x - b.x, a.y - b.y, a.z - b.z); }
 static V3 vmul(V3 a, double s) { return v3(a.x * s, a.y * s, a.z * s); }
 static double vdot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -292,6 +293,10 @@ static Tex s_cartTex[3];          // colour, normal, occlusion / roughness / met
 
 // camera
 static M3 s_rot;
+#define PAGES 16
+#define LEAVES (PAGES / 2)
+static Tex s_page[PAGES];
+static double s_turn, s_turnTarget;   // manual: leaves turned (animated)
 static double s_panX, s_panY, s_dist = 3, s_distMin = 0.3, s_distMax = 8, s_radius = 1;
 
 // input
@@ -301,11 +306,13 @@ static int s_btn[4];              // Controls button, in drawable pixels
 static Uint32 s_hintUntil;
 
 // --view (test mode)
+static int s_dbgArg = -1;
 static double s_dbgYaw = 1e9, s_dbgPitch, s_dbgZoom = 1;
 
 static const char* kNames[VIEW_KINDS][6] = {
   {"box_front.jpg", "box_back.jpg", "box_left.jpg", "box_right.jpg", "box_top.jpg", "box_bottom.jpg"},
-  {"cart.mesh", "cart_color.jpg", "cart_normal.jpg", "cart_orm.jpg"}};
+  {"cart.mesh", "cart_color.jpg", "cart_normal.jpg", "cart_orm.jpg"},
+  {"manual_01.jpg"}};
 
 static bool file_exists(const char* p) {
   DWORD a = GetFileAttributesA(p);
@@ -452,6 +459,7 @@ static bool load_cart_mesh(void) {
 
 static void free_all(void) {
   for (int i = 0; i < 6; i++) free_tex(&s_box[i]);
+  for (int i = 0; i < PAGES; i++) free_tex(&s_page[i]);
   for (int i = 0; i < 3; i++) free_tex(&s_cartTex[i]);
   if (s_cartVao) {
     glDeleteVertexArrays(1, &s_cartVao);
@@ -466,12 +474,19 @@ static void free_all(void) {
 static const double BOX_W = 0.3509, BOX_H = 0.5, BOX_D = 0.065;
 // cartridge model 12.00 x 13.27 x 1.96 units (cm), scaled to a height of 1
 static const double CART_SCALE = 1 / 13.267;
+// manual: landscape pages, 1304 x 944 in the scans
+static const double PAGE_W = 1.38, PAGE_T = 0.005;
 
 static void reset_view(void) {
   s_rot = m3_mul(rot_x(0.24), rot_y(-0.5));
   if (s_kind == VIEW_CART) s_rot = m3_mul(rot_x(0.30), rot_y(-0.55));
+  if (s_kind == VIEW_MANUAL) s_rot = rot_x(0.24);
   s_panX = s_panY = 0;
   s_dist = s_radius / sin(FOV / 2) * 1.16;
+  if (s_kind == VIEW_MANUAL) {   // the open spread is wide: fit its width too
+    double aspect = s_winH > 0 ? (double)s_winW / s_winH : 16.0 / 9;
+    s_dist = fmax(s_dist, PAGE_W * 1.12 / (tan(FOV / 2) * aspect));
+  }
   s_distMin = s_radius * 0.25;
   s_distMax = s_dist * 3;
 }
@@ -481,12 +496,25 @@ static void do_load(void) {
   if (s_kind == VIEW_BOX) {
     for (int i = 0; i < 6; i++) { dir_file(p, sizeof(p), kNames[VIEW_BOX][i]); load_tex(&s_box[i], p); }
     s_radius = sqrt(BOX_W * BOX_W + BOX_H * BOX_H + BOX_D * BOX_D) * 0.92;
-  } else {
+  } else if (s_kind == VIEW_CART) {
     load_cart_mesh();
     for (int i = 0; i < 3; i++) { dir_file(p, sizeof(p), kNames[VIEW_CART][i + 1]); load_tex(&s_cartTex[i], p); }
     s_radius = 0.66;
+  } else {
+    for (int i = 0; i < PAGES; i++) {
+      char nm[32];
+      snprintf(nm, sizeof(nm), "manual_%02d.jpg", i + 1);
+      dir_file(p, sizeof(p), nm);
+      load_tex(&s_page[i], p);
+    }
+    s_radius = 0.80;
   }
   reset_view();
+  if (s_dbgArg >= 0 && s_kind == VIEW_MANUAL) {
+    s_turn = clampd(s_dbgArg / 100.0, 0, LEAVES);
+    s_turnTarget = floor(s_turn + 0.5);
+    if (s_dbgArg % 100) s_turnTarget = s_turn;  // keep a page mid-turn for the picture
+  }
   if (s_dbgYaw < 1e8) { s_rot = m3_mul(rot_x(s_dbgPitch * PI / 180), rot_y(s_dbgYaw * PI / 180)); s_dist *= s_dbgZoom; }
 }
 
@@ -595,25 +623,170 @@ static void draw_background(int w, int h) {
   glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
+// The manual: 8 leaves stapled at the spine (x = shift). Leaf i shows page 2i on its front and
+// page 2i+1 on its back; a turning leaf curls a little, its free edge trailing behind.
+#define SEG 14
+#define SPINE_SEG 12
+static void leaf_points(double phi, double curl, double shift, double zoff, V3 pts[SEG + 1], V3 nrm[SEG + 1]) {
+  double x = 0, z = 0;
+  for (int k = 0; k <= SEG; k++) {
+    double u = (double)k / SEG, a = phi - curl * u;
+    pts[k] = v3(shift + x, 0, zoff + z);
+    nrm[k] = v3(-sin(a), 0, cos(a));
+    if (k < SEG) {
+      double am = phi - curl * (u + 0.5 / SEG);
+      x += cos(am) * PAGE_W / SEG;
+      z += sin(am) * PAGE_W / SEG;
+    }
+  }
+}
+static void put_leaf_side(const V3 pts[SEG + 1], const V3 nrm[SEG + 1], double off, bool back) {
+  const double H = 0.5;
+  if (s_nv + 2 * (SEG + 1) > MAXV || s_ni + 6 * SEG > MAXI) return;
+  int k0 = s_nv;
+  for (int k = 0; k <= SEG; k++) {
+    V3 n = back ? vmul(nrm[k], -1) : nrm[k];
+    V3 p = vadd(pts[k], vmul(nrm[k], off));
+    double u = (double)k / SEG;
+    if (back) u = 1 - u;   // the back page's outer edge is the free edge too, seen mirrored
+    put_v(v3(p.x, H, p.z), n, u, 0);
+    put_v(v3(p.x, -H, p.z), n, u, 1);
+  }
+  for (int k = 0; k < SEG; k++) {
+    uint32_t a = k0 + 2 * k, b = a + 1, c = a + 2, d = a + 3;   // a top, b bottom, c next top, d next bottom
+    uint32_t f[6] = {a, b, d, a, d, c}, r[6] = {a, d, b, a, c, d};
+    memcpy(s_i + s_ni, back ? r : f, sizeof(f));
+    s_ni += 6;
+  }
+}
+
+static void draw_manual(void) {
+  const double H = 0.5, T = PAGE_T, E = T * 0.3;
+  double pos = clampd(s_turn, 0, LEAVES);
+  // centre the closed booklet; open, the spine is in the middle
+  double shift = -PAGE_W / 2 * (1 - clampd(pos, 0, 1)) + PAGE_W / 2 * clampd(pos - (LEAVES - 1), 0, 1);
+  float mv[16];
+  mat_model_view(mv, 1);
+  glUniformMatrix4fv(s_locMV, 1, GL_FALSE, mv);
+  double zr0 = 1e9, zr1 = -1e9, zl0 = 1e9, zl1 = -1e9;
+  for (int i = 0; i < LEAVES; i++) {
+    double f = clampd(pos - i, 0, 1), s = f * f * (3 - 2 * f), phi = PI * s;
+    double zr = (LEAVES - 1 - i) * T, zl = i * T;   // stacked on the right / on the left
+    double zoff = zr + (zl - zr) * s + sin(phi) * 0.03 - (LEAVES - 1) * T / 2;
+    double curl = 0.65 * sin(phi);
+    V3 pts[SEG + 1], nrm[SEG + 1];
+    leaf_points(phi, curl, shift, zoff, pts, nrm);
+    if (f <= 0) { zr0 = fmin(zr0, zoff); zr1 = fmax(zr1, zoff); }
+    else if (f >= 1) { zl0 = fmin(zl0, zoff); zl1 = fmax(zl1, zoff); }
+    const Tex* fr = &s_page[2 * i];
+    const Tex* bk = &s_page[2 * i + 1];
+    set_material(fr, 1, 1, 1, 0.75f, 0.15f);
+    put_leaf_side(pts, nrm, E, false);
+    flush();
+    set_material(bk, 1, 1, 1, 0.75f, 0.15f);
+    put_leaf_side(pts, nrm, -E, true);
+    flush();
+  }
+  // paper edges of the two stacks, then the folded spine
+  set_material(NULL, 0.93f, 0.92f, 0.88f, 0.9f, 0.05f);
+  for (int side = 0; side < 2; side++) {
+    double z0 = side ? zl0 : zr0, z1 = side ? zl1 : zr1;
+    if (z0 > z1) continue;
+    z0 -= E; z1 += E;
+    double xo = side ? shift - PAGE_W : shift + PAGE_W;
+    if (!side) {
+      put_quad(v3(xo, H, z1), v3(xo, H, z0), v3(xo, -H, z0), v3(xo, -H, z1), 0, 0, 1, 1);            // outer edge
+      put_quad(v3(shift, H, z0), v3(xo, H, z0), v3(xo, H, z1), v3(shift, H, z1), 0, 0, 1, 1);        // top
+      put_quad(v3(shift, -H, z1), v3(xo, -H, z1), v3(xo, -H, z0), v3(shift, -H, z0), 0, 0, 1, 1);    // bottom
+    } else {
+      put_quad(v3(xo, H, z0), v3(xo, H, z1), v3(xo, -H, z1), v3(xo, -H, z0), 0, 0, 1, 1);
+      put_quad(v3(xo, H, z0), v3(shift, H, z0), v3(shift, H, z1), v3(xo, H, z1), 0, 0, 1, 1);
+      put_quad(v3(xo, -H, z1), v3(shift, -H, z1), v3(shift, -H, z0), v3(xo, -H, z0), 0, 0, 1, 1);
+    }
+  }
+  flush();
+  // the spine: a black rounded fold. It faces left on the closed booklet, backwards while it is
+  // open (and flatter there), and right once the back cover is up.
+  set_material(NULL, 0.030f, 0.030f, 0.034f, 0.38f, 0.9f);
+  {
+    const double R = LEAVES * T / 2;
+    double o = clampd(pos, 0, 1), c = clampd(pos - (LEAVES - 1), 0, 1);
+    o = o * o * (3 - 2 * o); c = c * c * (3 - 2 * c);
+    double a = (o + c) * PI / 2, open = sin(a), P = R * (0.85 - 0.5 * open);
+    V3 d = v3(-cos(a), 0, -sin(a)), t = v3(-sin(a), 0, cos(a));   // out of the spine, across it
+    V3 mid = v3(shift, 0, -R * open);
+    V3 pt[SPINE_SEG + 1], nm[SPINE_SEG + 1];
+    for (int k = 0; k <= SPINE_SEG; k++) {
+      double u = PI * k / SPINE_SEG, cu = cos(u), su = sin(u);
+      pt[k] = vadd(mid, vadd(vmul(t, R * cu), vmul(d, P * su)));
+      V3 n = vadd(vmul(t, cu * P), vmul(d, su * R));
+      double l = sqrt(n.x * n.x + n.z * n.z);
+      nm[k] = vmul(n, 1 / l);
+    }
+    for (int k = 0; k < SPINE_SEG; k++) {
+      uint32_t b = s_nv;
+      put_v(v3(pt[k].x, H, pt[k].z), nm[k], 0, 0);
+      put_v(v3(pt[k].x, -H, pt[k].z), nm[k], 0, 1);
+      put_v(v3(pt[k + 1].x, -H, pt[k + 1].z), nm[k + 1], 1, 1);
+      put_v(v3(pt[k + 1].x, H, pt[k + 1].z), nm[k + 1], 1, 0);
+      const uint32_t f[6] = {b, b + 2, b + 1, b, b + 3, b + 2};
+      memcpy(s_i + s_ni, f, sizeof(f));
+      s_ni += 6;
+    }
+    flush();
+    // its ends, top and bottom: the folded paper inside a thin black cover
+    for (int in = 0; in < 2; in++) {
+      if (in) set_material(NULL, 0.93f, 0.92f, 0.88f, 0.9f, 0.05f);
+      else set_material(NULL, 0.004f, 0.004f, 0.004f, 1.0f, 0);
+      double f = in ? 0.84 : 1;
+      for (int e = 0; e < 2; e++)
+        for (int k = 0; k < SPINE_SEG; k++) {
+          double y = (H + in * 0.0006) * (e ? -1 : 1);
+          V3 n = v3(0, e ? -1 : 1, 0);
+          V3 a0 = vadd(mid, vmul(vsub(pt[k], mid), f)), a1 = vadd(mid, vmul(vsub(pt[k + 1], mid), f));
+          uint32_t b = s_nv;
+          put_v(v3(mid.x, y, mid.z), n, 0, 0);
+          put_v(v3(a0.x, y, a0.z), n, 0, 0);
+          put_v(v3(a1.x, y, a1.z), n, 0, 0);
+          const uint32_t ids[3] = {b, e ? b + 1 : b + 2, e ? b + 2 : b + 1};
+          memcpy(s_i + s_ni, ids, sizeof(ids));
+          s_ni += 3;
+        }
+      flush();
+    }
+  }
+}
+
+static const char* title_of(int k) { return k == VIEW_BOX ? "THE BOX" : k == VIEW_CART ? "THE CARTRIDGE" : "THE MANUAL"; }
 static void draw_hud(int w, int h, bool loading) {
   ViewerHud hud;
   memset(&hud, 0, sizeof(hud));
-  hud.title = s_kind == VIEW_BOX ? "THE BOX" : "THE CARTRIDGE";
-  hud.sub = "";
+  hud.title = title_of(s_kind);
+  char sub[64] = "";
+  if (s_kind == VIEW_MANUAL && !loading) {
+    int k = (int)floor(s_turn + 0.5);
+    if (k <= 0) snprintf(sub, sizeof(sub), "Front cover");
+    else if (k >= LEAVES) snprintf(sub, sizeof(sub), "Back cover");
+    else snprintf(sub, sizeof(sub), "Pages %d-%d of %d", 2 * k, 2 * k + 1, PAGES);
+  }
+  hud.sub = sub;
   hud.loading = loading;
   int n = 0;
 #define ROW(a, b, c, d) do { hud.rows[n][0] = a; hud.rows[n][1] = b; hud.rows[n][2] = c; hud.rows[n][3] = d; n++; } while (0)
   ROW("", "Mouse", "Keyboard", "Controller");
-  ROW("Rotate", "Left-drag", "Arrow keys", "Right stick");
+  ROW("Rotate", "Left-drag", s_kind == VIEW_MANUAL ? "Up / Down" : "Arrow keys", "Right stick");
   ROW("Pan", "Right-drag", "", "Left stick");
   ROW("Zoom", "Wheel", "+ / -", "Triggers");
+  if (s_kind == VIEW_MANUAL) ROW("Turn page", "Click left / right", "Left / Right", "LB / RB, D-pad");
   ROW("Reset view", "", "R or Home", "Y");
   ROW("Show / hide this", "Click Controls", "C", "X");
   ROW("Back to the menu", "", "Esc or F2", "B or Start");
 #undef ROW
   hud.nrows = n;
   hud.ctlOpen = s_ctlOpen;
-  hud.hint = !s_ctlOpen && SDL_GetTicks() < s_hintUntil ? "Drag to turn it, wheel to zoom" : NULL;
+  hud.hint = !s_ctlOpen && SDL_GetTicks() < s_hintUntil 
+               ? (s_kind == VIEW_MANUAL ? "Click a page to turn it, wheel to zoom" : "Drag to turn it, wheel to zoom")
+               : NULL;
   int mx = -1, my = -1;
   if (s_win && SDL_GetMouseFocus() == s_win) SDL_GetMouseState(&mx, &my);
   int ww = 1, wh = 1;
@@ -686,7 +859,8 @@ void viewer_render(int w, int h) {
     glUniform1i(s_locHasOrm, 0);
     for (int i = 0; i < 3; i++) glBindSampler(i, 0);
     if (s_kind == VIEW_BOX) draw_box();
-    else draw_cart();
+    else if (s_kind == VIEW_CART) draw_cart();
+    else draw_manual();
     glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(0);
@@ -711,6 +885,7 @@ static void pan_by(double dx, double dy) {   // in drawable pixels
   s_panY = clampd(s_panY - dy * k, -lim, lim);
 }
 static void zoom_by(double f) { s_dist = clampd(s_dist * f, s_distMin, s_distMax); }
+static void turn_page(int d) { s_turnTarget = clampd(floor(s_turnTarget + 0.5) + d, 0, LEAVES); }
 
 bool viewer_active(void) { return s_kind >= 0; }
 bool viewer_take_closed(void) { bool c = s_closedFlag; s_closedFlag = false; return c; }
@@ -719,6 +894,7 @@ void viewer_open(int kind) {
   s_kind = kind;
   s_needLoad = true;
   s_loadFrame = 0;
+  s_turn = s_turnTarget = 0;
   s_dragL = s_dragR = s_ctlDown = false;
   s_hintUntil = SDL_GetTicks() + 8000;
   memset(s_btn, 0, sizeof(s_btn));
@@ -728,6 +904,7 @@ void viewer_close(void) {
   if (s_kind < 0) return;
   s_kind = -1;
   s_closedFlag = true;
+  s_dbgArg = -1;
   s_dbgYaw = 1e9;
   SDL_CaptureMouse(SDL_FALSE);
   if (s_glReady) free_all();
@@ -744,9 +921,13 @@ bool viewer_debug_open(const char* spec) {
     if (sscanf(at + 1, "%lf,%lf,%lf", &y, &p, &z) >= 2) { s_dbgYaw = y; s_dbgPitch = p; s_dbgZoom = z; }
     *at = 0;
   }
-  int kind = !strcmp(k, "box") ? VIEW_BOX : !strcmp(k, "cart") ? VIEW_CART : -1;
+  int arg = -1;
+  char* c = strchr(k, ':');
+  if (c) { arg = atoi(c + 1); *c = 0; }
+  int kind = !strcmp(k, "box") ? VIEW_BOX : !strcmp(k, "cart") ? VIEW_CART : !strcmp(k, "manual") ? VIEW_MANUAL : -1;
   if (kind < 0) return false;
   viewer_open(kind);
+  s_dbgArg = arg;
   s_loadFrame = 1;   // load at once
   s_hintUntil = 0;
   return true;
@@ -766,8 +947,11 @@ bool viewer_event(const SDL_Event* e) {
     case SDL_KEYDOWN:
       switch (e->key.keysym.sym) {
         case SDLK_ESCAPE: case SDLK_F2: case SDLK_BACKSPACE: if (!e->key.repeat) viewer_close(); return true;
-        case SDLK_LEFT: rotate_by(-0.12, 0); return true;
-        case SDLK_RIGHT: rotate_by(0.12, 0); return true;
+        case SDLK_LEFT: if (s_kind == VIEW_MANUAL) turn_page(-1); else rotate_by(-0.12, 0); return true;
+        case SDLK_RIGHT: if (s_kind == VIEW_MANUAL) turn_page(1); else rotate_by(0.12, 0); return true;
+        case SDLK_PAGEUP: turn_page(-1); return true;
+        case SDLK_PAGEDOWN: turn_page(1); return true;
+        case SDLK_SPACE: case SDLK_RETURN: case SDLK_KP_ENTER: if (!e->key.repeat && s_kind == VIEW_MANUAL) turn_page(s_turnTarget >= LEAVES ? -LEAVES : 1); return true;
         case SDLK_UP: rotate_by(0, -0.12); return true;
         case SDLK_DOWN: rotate_by(0, 0.12); return true;
         case SDLK_PLUS: case SDLK_EQUALS: case SDLK_KP_PLUS: zoom_by(0.88); return true;
@@ -781,6 +965,8 @@ bool viewer_event(const SDL_Event* e) {
       if (e->button.button == SDL_BUTTON_LEFT && in_btn(e->button.x, e->button.y)) { s_ctlDown = true; return true; }
       if (e->button.button == SDL_BUTTON_LEFT) s_dragL = true;
       else if (e->button.button == SDL_BUTTON_RIGHT || e->button.button == SDL_BUTTON_MIDDLE) s_dragR = true;
+      else if (e->button.button == SDL_BUTTON_X1) turn_page(-1);
+      else if (e->button.button == SDL_BUTTON_X2) turn_page(1);
       s_downX = e->button.x;
       s_downY = e->button.y;
       s_moved = false;
@@ -793,6 +979,11 @@ bool viewer_event(const SDL_Event* e) {
         return true;
       }
       if (e->button.button == SDL_BUTTON_LEFT) {
+        if (s_dragL && !s_moved && s_kind == VIEW_MANUAL) {   // a click, not a drag
+          int ww = 1;
+          if (s_win) SDL_GetWindowSize(s_win, &ww, NULL);
+          turn_page(e->button.x < ww / 2 ? -1 : 1);
+        }
         s_dragL = false;
       } else if (e->button.button == SDL_BUTTON_RIGHT || e->button.button == SDL_BUTTON_MIDDLE) {
         s_dragR = false;
@@ -822,6 +1013,9 @@ bool viewer_event(const SDL_Event* e) {
         case SDL_CONTROLLER_BUTTON_GUIDE:
           viewer_close();
           return true;
+        case SDL_CONTROLLER_BUTTON_A: if (s_kind == VIEW_MANUAL) turn_page(s_turnTarget >= LEAVES ? -LEAVES : 1); return true;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: case SDL_CONTROLLER_BUTTON_DPAD_LEFT: turn_page(-1); return true;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: turn_page(1); return true;
         case SDL_CONTROLLER_BUTTON_Y: reset_view(); return true;
         case SDL_CONTROLLER_BUTTON_X: s_ctlOpen = !s_ctlOpen; return true;
         default: return true;
@@ -836,6 +1030,9 @@ bool viewer_event(const SDL_Event* e) {
 void viewer_update(double dt, SDL_GameController* pad) {
   if (s_kind < 0 || s_needLoad) return;
   if (dt > 0.1) dt = 0.1;
+  double step = fmax(1.6, fabs(s_turnTarget - s_turn) * 2.5) * dt;
+  if (s_turn < s_turnTarget) s_turn = fmin(s_turnTarget, s_turn + step);
+  else if (s_turn > s_turnTarget) s_turn = fmax(s_turnTarget, s_turn - step);
   if (pad) {
     double v[6];
     static const SDL_GameControllerAxis ax[4] = {SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, SDL_CONTROLLER_AXIS_LEFTX,

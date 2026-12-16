@@ -147,7 +147,7 @@ static int gtext_w(const char* s, int scale) { return (int)strlen(s) * 8 * scale
 
 // ------------------------------------------------------------------ menu model
 enum { IT_PAGE, IT_CHOICE, IT_INT, IT_BOOL, IT_ACTION, IT_CONFIRM, IT_KEY, IT_PAD, IT_HOTKEY, IT_INFO, IT_BACK };
-enum { P_MAIN, P_DISPLAY, P_EFFECTS, P_COLOR, P_ENH, P_AUDIO, P_KEYS1, P_KEYS2, P_PAD1, P_PAD2, P_HOTKEYS,
+enum { P_MAIN, P_DISPLAY, P_EFFECTS, P_COLOR, P_ENH, P_CHEATS, P_AUDIO, P_KEYS1, P_KEYS2, P_PAD1, P_PAD2, P_HOTKEYS,
        P_EXTRAS, P_CONFIRM, P_COUNT };
 
 typedef struct Item {
@@ -177,13 +177,14 @@ static const char* const kBorder[] = {"Black", "Blurred game image"};
 static const char* const kColor[] = {"Raw RGB", "CRT-like"};
 static const char* const kScale[] = {"", "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
 static const char* const kOc[] = {"Off (original)", "2x CPU", "3x CPU", "4x CPU"};
+static const char* const kLives[LIVES_CHOICES] = {"3 (original)", "5", "7", "10", "30", "60", "99"};
 static const char* const kSr[] = {"44100 Hz", "48000 Hz", "96000 Hz"};
 static const char* const kPadFR[] = {"Off", "Triggers: RT fast, LT rewind", "Shoulders: RB fast, LB rewind"};
 static const char* const kPadSL[] = {"Off", "Triggers: RT save, LT load", "Shoulders: RB save, LB load"};
 static const char* const kLat[] = {"Low (25 ms)", "Normal (45 ms)", "Safe (90 ms)"};
 
 static const char* const kPageTitle[P_COUNT] = {
-  "CONTRA FORCE RECOMP", "DISPLAY", "SCREEN EFFECTS", "COLOUR", "ENHANCEMENTS", "AUDIO",
+  "CONTRA FORCE RECOMP", "DISPLAY", "SCREEN EFFECTS", "COLOUR", "ENHANCEMENTS", "CHEATS", "AUDIO",
   "KEYBOARD - PLAYER 1", "KEYBOARD - PLAYER 2", "GAMEPAD - PLAYER 1", "GAMEPAD - PLAYER 2", "HOTKEYS",
   "EXTRAS", "ARE YOU SURE?"};
 
@@ -201,13 +202,14 @@ static void build(void) {
   add(P_MAIN, (Item){"Screen effects", IT_PAGE, 0, 0, 0, 0, 0, P_EFFECTS, "CRT shaders, filters, scanlines"});
   add(P_MAIN, (Item){"Colour", IT_PAGE, 0, 0, 0, 0, 0, P_COLOR, NULL});
   add(P_MAIN, (Item){"Enhancements", IT_PAGE, 0, 0, 0, 0, 0, P_ENH, "16:9, sprite flicker, slowdown, turbo"});
+  add(P_MAIN, (Item){"Cheats", IT_PAGE, 0, 0, 0, 0, 0, P_CHEATS, "Starting lives"});
   add(P_MAIN, (Item){"Audio", IT_PAGE, 0, 0, 0, 0, 0, P_AUDIO, NULL});
   add(P_MAIN, (Item){"Keyboard - player 1", IT_PAGE, 0, 0, 0, 0, 0, P_KEYS1, NULL});
   add(P_MAIN, (Item){"Keyboard - player 2", IT_PAGE, 0, 0, 0, 0, 0, P_KEYS2, NULL});
   add(P_MAIN, (Item){"Gamepad - player 1", IT_PAGE, 0, 0, 0, 0, 0, P_PAD1, "First connected gamepad"});
   add(P_MAIN, (Item){"Gamepad - player 2", IT_PAGE, 0, 0, 0, 0, 0, P_PAD2, "Second connected gamepad"});
   add(P_MAIN, (Item){"Hotkeys", IT_PAGE, 0, 0, 0, 0, 0, P_HOTKEYS, NULL});
-  add(P_MAIN, (Item){"Extras", IT_PAGE, 0, 0, 0, 0, 0, P_EXTRAS, "The box and the cartridge in 3D"});
+  add(P_MAIN, (Item){"Extras", IT_PAGE, 0, 0, 0, 0, 0, P_EXTRAS, "The box, the cartridge and the manual in 3D"});
   add(P_MAIN, (Item){"Save state", IT_ACTION, 0, 0, 0, 0, 0, MA_SAVE, "Keyboard key: Hotkeys page"});
   add(P_MAIN, (Item){"Load state", IT_ACTION, 0, 0, 0, 0, 0, MA_LOAD, "Keyboard key: Hotkeys page"});
   add(P_MAIN, (Item){"Restart game", IT_CONFIRM, 0, 0, 0, 0, 0, MA_RESET, "Power-cycle the console (unsaved progress is lost)"});
@@ -260,6 +262,9 @@ static void build(void) {
                     "Extra CPU time each frame so busy scenes stay full speed"});
   add(P_ENH, (Item){"Turbo speed", IT_INT, &s->turboRate, 5, 30, 1, 0, 0, "Presses per second for Turbo A / B"});
 
+  addr(P_CHEATS, (Item){"Starting lives", IT_CHOICE, &s->startLives, 0, LIVES_CHOICES - 1, 1, kLives, 0,
+                       "For each character. Restart the game for it to take effect"});
+
   add(P_AUDIO, (Item){"Audio", IT_BOOL, &s->audio, 0, 1, 1, kOnOff, 0, NULL});
   add(P_AUDIO, (Item){"Volume", IT_INT, &s->volume, 0, 100, 5, 0, 0, NULL});
   addr(P_AUDIO, (Item){"Sample rate", IT_CHOICE, &s->sampleRate, 0, SR_MODES - 1, 1, kSr, 0, NULL});
@@ -287,6 +292,7 @@ static void build(void) {
                           "F1, F3-F10, F12. Taken keys swap. F2 menu, F11 fullscreen"});
   add(P_EXTRAS, (Item){"View box", IT_ACTION, 0, 0, 0, 0, 0, MA_VIEW_BOX, "Turn it around, zoom in on the artwork"});
   add(P_EXTRAS, (Item){"View cartridge", IT_ACTION, 0, 0, 0, 0, 0, MA_VIEW_CART, "The Game Pak, in 3D"});
+  add(P_EXTRAS, (Item){"View manual", IT_ACTION, 0, 0, 0, 0, 0, MA_VIEW_MANUAL, "Leaf through the instruction booklet"});
   for (int p = 1; p < P_CONFIRM; p++) add(p, (Item){"Back", IT_BACK, 0, 0, 0, 0, 0, 0, NULL});
 }
 

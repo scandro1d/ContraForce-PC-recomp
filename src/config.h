@@ -12,6 +12,10 @@ extern const int g_hotkeyChoices[HOTKEY_CHOICES];  // -1 (off), then the allowed
 // gamepad buttons for fast forward / rewind and save / load state
 enum { PADB_OFF, PADB_TRIGGERS, PADB_SHOULDERS, PADB_MODES };
 
+// cheat: lives each character starts with
+#define LIVES_CHOICES 7
+extern const int g_startLivesChoices[LIVES_CHOICES];
+
 enum { WS_OFF, WS_EXTEND, WS_STRETCH, WS_ZOOM, WS_MODES };
 enum { FILTER_NEAREST, FILTER_SHARP, FILTER_BILINEAR, FILTER_SMOOTH, FILTER_MODES };
 enum { SH_CLEAN, SH_CRT_APERTURE, SH_CRT_SLOT, SH_CRT_SHADOW, SH_SCANLINES, SH_LCD, SH_COMPOSITE, SH_MODES };
@@ -47,6 +51,8 @@ typedef struct Settings {
   int noSpriteLimit;     // remove sprite flicker
   int overclock;         // 0 off, 1..3: extra CPU time per frame (removes slowdown)
   int turboRate;         // turbo presses per second (5..30)
+  // cheats
+  int startLives;        // index into g_startLivesChoices (0 = 3, the game's own)
   // audio
   int audio;
   int volume;            // 0..100

@@ -45,6 +45,8 @@ void cf_hook_spr_begin(void);
 void cf_hook_spr_end(void);
 void cf_hook_spr_skip(int path);
 void cf_hook_spr_put(void);
+void cf_hook_start_lives(void);
+void cf_hook_lives_less_one(void);
 
 #define CYC(n) (g_cyc += (n))
 #define EVT() (g_cyc >= g_evt)

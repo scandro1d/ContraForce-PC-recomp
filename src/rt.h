@@ -11,6 +11,7 @@ typedef struct RtStats {
 } RtStats;
 
 extern RtStats g_rtStats;
+extern int g_startLives;      // cheat: lives each character starts with, 1..99 (the game's own is 3)
 extern bool g_rtForceInterp;  // debug: interpreter only
 
 bool rt_init(const uint8_t* rom, int size);

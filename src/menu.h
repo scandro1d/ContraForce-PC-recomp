@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <SDL.h>
 
-enum { MA_NONE, MA_SAVE, MA_LOAD, MA_RESET, MA_QUIT, MA_CLOSED, MA_VIEW_BOX, MA_VIEW_CART };
+enum { MA_NONE, MA_SAVE, MA_LOAD, MA_RESET, MA_QUIT, MA_CLOSED, MA_VIEW_BOX, MA_VIEW_CART, MA_VIEW_MANUAL };
 
 bool menu_is_open(void);
 void menu_open(void);

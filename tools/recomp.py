@@ -297,9 +297,10 @@ def add_target(rom, b, t, bank, win):
 
 
 # ------------------------------------------------------------------ code generation
-# game hooks: (bank, pc) -> C call made before that instruction runs (all in the fixed bank 14)
+# game hooks: (bank, pc) -> C call made before that instruction runs (all in the fixed banks 14 / 15)
 HOOKS = {(14, 0xD2D1): 'cf_hook_spr_begin()', (14, 0xD348): 'cf_hook_spr_end()',
-         (14, 0xD40A): 'cf_hook_spr_skip(0)', (14, 0xD430): 'cf_hook_spr_skip(1)', (14, 0xD4B9): 'cf_hook_spr_put()'}
+         (14, 0xD40A): 'cf_hook_spr_skip(0)', (14, 0xD430): 'cf_hook_spr_skip(1)', (14, 0xD4B9): 'cf_hook_spr_put()',
+         (15, 0xF63F): 'cf_hook_start_lives()', (15, 0xE091): 'cf_hook_lives_less_one()'}
 
 
 def gen_block(rom, b):

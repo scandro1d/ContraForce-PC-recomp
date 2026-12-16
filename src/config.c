@@ -17,6 +17,8 @@ const int g_hotkeyChoices[HOTKEY_CHOICES] = {
   -1, SDL_SCANCODE_F1, SDL_SCANCODE_F3, SDL_SCANCODE_F4, SDL_SCANCODE_F5, SDL_SCANCODE_F6,
   SDL_SCANCODE_F7, SDL_SCANCODE_F8, SDL_SCANCODE_F9, SDL_SCANCODE_F10, SDL_SCANCODE_F12};
 
+const int g_startLivesChoices[LIVES_CHOICES] = {3, 5, 7, 10, 30, 60, 99};
+
 int settings_sample_rate(int sr) { return sr == SR_44100 ? 44100 : sr == SR_96000 ? 96000 : 48000; }
 // extra scanlines of CPU time in vblank: 1 = +1 frame of CPU (2x), 2 = 3x, 3 = 4x
 int settings_overclock_lines(int oc) { return oc <= 0 ? 0 : oc * 262; }
@@ -104,6 +106,7 @@ static IntOpt* opts(int* n) {
     O("brightness", brightness, 50, 150); O("contrast", contrast, 50, 150);
     O("saturation", saturation, 0, 200); O("gamma", gamma, 50, 150); O("color_correction", colorCorrect, 0, 1);
     O("no_sprite_limit", noSpriteLimit, 0, 1); O("overclock", overclock, 0, 3); O("turbo_rate", turboRate, 5, 30);
+    O("cheat_start_lives", startLives, 0, LIVES_CHOICES - 1);
     O("audio", audio, 0, 1); O("volume", volume, 0, 100);
     O("sample_rate", sampleRate, 0, SR_MODES - 1); O("audio_latency", latency, 0, LAT_MODES - 1);
     O("stick_deadzone", stickDeadzone, 0, 100);

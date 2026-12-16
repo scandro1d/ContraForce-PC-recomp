@@ -9,6 +9,24 @@
 
 Cpu6502 g_cpu;
 uint8_t g_ram[0x800];
+
+int g_startLives = 3;
+// at $F63F, the end of the routine that gives Burns, Smith, Iron and Beans ($B3-$B6) 3 lives each,
+// for a new game and for a continue. The counts are BCD.
+void cf_hook_start_lives(void) {
+  uint8_t bcd = (uint8_t)(g_startLives / 10 << 4 | g_startLives % 10);
+  for (int i = 0; i < 4; i++) g_ram[0xB3 + i] = bcd;
+}
+// at $E091, the end of the routine that works out character Y's lives less one, in $0A, for taking
+// a life and for both displays. Its decimal borrow takes the ten off twice (10 -> "F9", 30 -> 19),
+// which 3 lives never reach: put the right count there. The displays (status bar, called from
+// $E054, and Command Select, from $A6AD) get the whole count, the life in play included.
+void cf_hook_lives_less_one(void) {
+  uint8_t n = g_ram[(0xB3 + C.y) & 0x7ff];
+  uint16_t ret = (uint16_t)(g_ram[0x100 + (uint8_t)(C.s + 1)] | g_ram[0x100 + (uint8_t)(C.s + 2)] << 8);
+  if (ret == 0xE056 || ret == 0xA6AF) g_ram[0x0A] = n;
+  else if (n && !(n & 15)) g_ram[0x0A] = (uint8_t)(n - 0x10 + 9);
+}
 uint8_t g_prgram[0x2000];
 int32_t g_cyc, g_evt;
 uint8_t g_mapChanged, g_cpuJammed;
